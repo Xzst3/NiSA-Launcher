@@ -8,7 +8,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import io.github.ybshayu.ns.data.DataHub;
@@ -33,7 +32,6 @@ public final class StatusBar extends FrameLayout {
     static final String SUN="M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10Z M12 2v1.8 M12 20.2V22 M2 12h1.8 M20.2 12H22 M5 5l1.3 1.3 M17.7 17.7L19 19 M5 19l1.3-1.3 M17.7 6.3L19 5";
     static final String GPS="M12 22C10 19 4 13 4 9A8 8 0 1 1 20 9C20 13 14 19 12 22Z M12 7A2 2 0 1 1 12 11A2 2 0 1 1 12 7Z";
     static final String CONTROLS="M4 7H7M13 7H20M4 17H11M17 17H20 M10 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6 M14 14a3 3 0 1 0 0 6a3 3 0 1 0 0-6";
-    // One coordinate system for the visible ink, including the ends of the strokes.
     private static final float MID=HEIGHT/2;
     // Slight inset keeps the flat divider ends level with the antialiased stroke caps.
     private static final float DIVIDER_HALF=10.75f;
@@ -42,71 +40,39 @@ public final class StatusBar extends FrameLayout {
         paint.setColor(0x77ffffff);
         c.drawRect(x-.75f,MID-DIVIDER_HALF,x+.75f,MID+DIVIDER_HALF,paint);
     }
-    static final class Indicators extends View {
-        private static final int GPS_BIT=1, BT_BIT=2, WIFI_BIT=4;
-        private static final int SLOT=44, GAP=20;
+    static final class Indicators extends LinearLayout {
         private final SharedPreferences prefs;
         private final DataHub hub;
-        private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path location=new Path(), bluetooth=new Path(), wireless=new Path();
-        private int visible=-1, active=-1;
-
+        private final IconView gps,bt,wifi;
+        private final View divider;
         Indicators(Context c){
             super(c);hub=DataHub.get(c);prefs=c.getSharedPreferences("cockpit",0);
-            setContentDescription("控制中心");
+            setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+            setPadding(8,0,12,0);setContentDescription("控制中心");
             setBackground(HomeMenu.feedback(0,0x33ffffff,18));
-            ink.setStrokeWidth(2);ink.setStrokeCap(Paint.Cap.ROUND);ink.setStrokeJoin(Paint.Join.ROUND);
-            // Paths use y=-10..10, plus one unit on each side for the stroke.
-            location.moveTo(0,10);
-            location.cubicTo(-2,7,-8,2,-8,-2);
-            location.cubicTo(-8,-6.42f,-4.42f,-10,0,-10);
-            location.cubicTo(4.42f,-10,8,-6.42f,8,-2);
-            location.cubicTo(8,2,2,7,0,10);
-            location.close();
-            location.addCircle(0,-2,2.6f,Path.Direction.CW);
-            bluetooth.moveTo(-6,-5);bluetooth.lineTo(6,5);bluetooth.lineTo(0,10);
-            bluetooth.lineTo(0,-10);bluetooth.lineTo(6,-5);bluetooth.lineTo(-6,5);
-            wireless.moveTo(-11,-5);wireless.quadTo(0,-15,11,-5);
-            wireless.moveTo(-8,0);wireless.quadTo(0,-7,8,0);
-            wireless.moveTo(-4.5f,4.5f);wireless.quadTo(0,1,4.5f,4.5f);
-            refresh();
+            // Original vector paths and square viewports. Only translate the off-center glyphs.
+            gps=item(c,GPS,24);bt=item(c,IconPaths.BT,30);wifi=item(c,IconPaths.WIFI,34);
+            gps.setTranslationY(.5f);
+            wifi.setTranslationY(-2.65f);
+            divider=new View(c);divider.setBackgroundColor(0x55ffffff);
+            addView(divider,Ui.lpm(1,20,0,10,0,10,0));
+            item(c,CONTROLS,30);refresh();
+        }
+        private IconView item(Context c,String path,int size){
+            IconView v=Ui.icon(c,path,size,0xffffffff);
+            addView(v,Ui.lpm(size,size,0,(44-size)/2,0,(44-size)/2,0));
+            return v;
+        }
+        private void icon(IconView v,String key,boolean on){
+            v.setVisibility(prefs.getBoolean(key,true)?VISIBLE:GONE);
+            int color=on?0xffffffff:0x88ffffff;
+            if(v.getTag()==null||((Integer)v.getTag())!=color){v.setColor(color);v.setTag(color);}
         }
         void refresh(){
-            int mask=(prefs.getBoolean("gps",true)?GPS_BIT:0)
-                    |(prefs.getBoolean("bt",true)?BT_BIT:0)
-                    |(prefs.getBoolean("wifi",true)?WIFI_BIT:0);
-            int state=(Heading.bearing()>=0||hub.carPos.valid()?GPS_BIT:0)
-                    |(hub.conn.bluetooth||hub.conn.phoneConnected||hub.isBtMusicConnected()?BT_BIT:0)
-                    |(hub.conn.wifi?WIFI_BIT:0);
-            if(mask!=visible){visible=mask;requestLayout();invalidate();}
-            if(state!=active){active=state;invalidate();}
-        }
-        @Override protected void onMeasure(int ws,int hs){
-            int width=20+SLOT*(1+Integer.bitCount(visible))+(visible==0?0:GAP);
-            setMeasuredDimension(resolveSize(width,ws),resolveSize(HEIGHT,hs));
-        }
-        private void glyph(Canvas c,Path path,int bit){
-            ink.setColor((active&bit)!=0?0xffffffff:0x99ffffff);
-            ink.setStyle(Paint.Style.STROKE);
-            c.drawPath(path,ink);
-            if(bit==WIFI_BIT){
-                ink.setStyle(Paint.Style.FILL);c.drawCircle(0,9,2,ink);
-            }
-        }
-        @Override protected void onDraw(Canvas c){
-            float x=getWidth()-12-SLOT/2;
-            if(visible!=0)divider(c,x-(SLOT+GAP)/2,ink);
-            c.save();c.translate(x,MID);
-            ink.setStyle(Paint.Style.STROKE);ink.setColor(0xffffffff);
-            c.drawLine(-10,-6.5f,-7,-6.5f,ink);c.drawLine(0,-6.5f,10,-6.5f,ink);
-            c.drawCircle(-3.5f,-6.5f,3.5f,ink);
-            c.drawLine(-10,6.5f,0,6.5f,ink);c.drawLine(7,6.5f,10,6.5f,ink);
-            c.drawCircle(3.5f,6.5f,3.5f,ink);
-            c.translate(-GAP,0);
-            if((visible&WIFI_BIT)!=0){c.translate(-SLOT,0);glyph(c,wireless,WIFI_BIT);}
-            if((visible&BT_BIT)!=0){c.translate(-SLOT,0);glyph(c,bluetooth,BT_BIT);}
-            if((visible&GPS_BIT)!=0){c.translate(-SLOT,0);glyph(c,location,GPS_BIT);}
-            c.restore();
+            icon(gps,"gps",Heading.bearing()>=0||hub.carPos.valid());
+            icon(bt,"bt",hub.conn.bluetooth||hub.conn.phoneConnected||hub.isBtMusicConnected());
+            icon(wifi,"wifi",hub.conn.wifi);
+            divider.setVisibility(bt.getVisibility()==GONE&&gps.getVisibility()==GONE&&wifi.getVisibility()==GONE?GONE:VISIBLE);
         }
     }
     /** Both screens use the same digits, spacing and measured glyph centers. */

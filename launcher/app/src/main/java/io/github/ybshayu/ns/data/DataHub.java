@@ -171,6 +171,16 @@ public final class DataHub {
         public long trackStartMs;   // for progress estimation
         public long playedMs;       // accumulated while playing
         public long lastPauseMs;
+        public volatile int trackRevision;
+        final TrackProgress progress = new TrackProgress();
+
+        void beginTrack(long now, long stamp) {
+            progress.changed(now, stamp, playing);
+            playedMs = durationMs = 0;
+            realPosMs = -1;
+            trackStartMs = now;
+            trackRevision++;
+        }
         // v3.5.6: last time ANY AVRCP metadata landed. BluetoothAdapter.isEnabled()
         // reports false on this head unit even while BT music streams (20260917
         // real-car logs), so ConnectivityProvider falls back to this as a live proof.
@@ -354,11 +364,7 @@ public final class DataHub {
     private Prefs prefs;
     private boolean started;
 
-    // music de-bounce (v2.4.0: dual channels used to flap the title every few
-    // seconds because BTM fields were space-truncated - see handleBtEvent)
     private String lastLyricLine = "";
-    private String prevTitle = "";
-    private long lastTrackChangeAt;
     private long lastBtLogAt;
 
     // AUTONAVI KEY_TYPE histogram (dump every 60 s - settles the cruise-mode
@@ -659,12 +665,22 @@ public final class DataHub {
             usbClient.tick();
             if (usbClient.hasData()) {
                 usbSlot.source = SourceClient.SRC_USB_MUSIC;
+                int revision = usbClient.trackRevision();
+                boolean changed = usbSlot.hasData() && revision != usbSlot.trackRevision;
+                usbSlot.trackRevision = revision;
                 usbSlot.title = usbClient.track();
                 usbSlot.artist = usbClient.artist();
                 usbSlot.album = usbClient.album();
                 usbSlot.durationMs = usbClient.durationMs();
-                usbSlot.realPosMs = usbClient.positionMs();
                 usbSlot.playing = usbClient.isPlaying();
+                if (changed) {
+                    usbSlot.progress.changed(nowMs, 0, usbSlot.playing);
+                    usbSlot.realPosMs = 0;
+                } else {
+                    if (usbSlot.playing) usbSlot.progress.playing(nowMs);
+                    long position = usbClient.positionMs();
+                    if (usbSlot.progress.accepts(nowMs, position)) usbSlot.realPosMs = position;
+                }
             } else if (usbClient.isConnected()) {
                 usbSlot.playing = false;
             } else if (usbSlot.title.length() > 0) {
@@ -673,6 +689,7 @@ public final class DataHub {
                 usbSlot.album = "";
                 usbSlot.durationMs = 0;
                 usbSlot.realPosMs = -1;
+                usbSlot.progress.clear();
                 usbSlot.playing = false;
             }
         }
@@ -797,10 +814,13 @@ public final class DataHub {
         if(powerampSelected()){poweramp.command(PowerampClient.SEEK,posMs);return;}
         if (curSource == SourceClient.SRC_RADIO) return;
         if (curSource == SourceClient.SRC_USB_MUSIC) {
-            if (usbClient != null) usbClient.seek(posMs);
+            if (usbClient != null) {
+                usbClient.seek(posMs);
+                usbSlot.progress.seek();
+            }
             return;
         }
-        updateProgress(posMs, music.durationMs);
+        updateProgress(posMs, music.durationMs, true);
     }
 
     /**
@@ -1044,8 +1064,7 @@ public final class DataHub {
                 String dur = fieldValue(detail, "dur=", null);
                 if (pos != null && dur != null) {
                     try {
-                        updateProgress(Long.parseLong(pos.trim()),
-                                Long.parseLong(dur.trim()));
+                        updateProgress(TrackProgress.millis(pos), TrackProgress.millis(dur));
                     } catch (NumberFormatException ignored) {
                     }
                 }
@@ -1078,7 +1097,13 @@ public final class DataHub {
 
     /** Real progress from BTM (when the protocol pushes it). */
     public void updateProgress(long posMs, long durMs) {
+        updateProgress(posMs, durMs, false);
+    }
+
+    private void updateProgress(long posMs, long durMs, boolean seek) {
         synchronized (music) {
+            if (seek) music.progress.seek();
+            if (!music.progress.accepts(SystemClock.elapsedRealtime(), posMs)) return;
             if (durMs > 0) music.durationMs = durMs;
             music.playedMs = Math.max(0, posMs);
             music.trackStartMs = SystemClock.elapsedRealtime();
@@ -1763,19 +1788,13 @@ public final class DataHub {
 
     public void updateTrack(String title, String artist, String album, long durationMs) {
         synchronized (music) {
-            boolean newTrack = false;
-            if (title != null && title.length() > 0 && !title.equals(music.title)) {
-                long now = SystemClock.elapsedRealtime();
-                // v2.4.0 de-bounce: the two channels occasionally disagree for
-                // one frame; a title that flips back within 3 s is the same track
-                boolean bounceBack = title.equals(prevTitle)
-                        && now - lastTrackChangeAt < 3000;
-                if (!bounceBack) {
-                    prevTitle = music.title;
-                    lastTrackChangeAt = now;
-                    newTrack = true;
-                } else {
-                    newTrack = false;
+            boolean newTrack = title != null && title.length() > 0
+                    && (!title.equals(music.title) || (artist != null && artist.length() > 0
+                    && music.artist.length() > 0 && !artist.equals(music.artist)));
+            if (newTrack) {
+                if (music.title.length() > 0) {
+                    music.beginTrack(SystemClock.elapsedRealtime(), 0);
+                    music.artist = music.album = "";
                 }
                 music.title = title;
             }
@@ -1784,8 +1803,6 @@ public final class DataHub {
             if (durationMs > 0) music.durationMs = durationMs;
             if (title != null && title.length() > 0) music.lastMetaAt = SystemClock.elapsedRealtime();
             if (newTrack) {
-                music.playedMs = 0;
-                music.trackStartMs = SystemClock.elapsedRealtime();
                 music.lyricLine = "";
                 lastLyricLine = "";
                 fl().log("MUSIC", "切歌 → " + title
@@ -1801,6 +1818,7 @@ public final class DataHub {
             music.playing = playing;
             if (playing) {
                 music.trackStartMs = SystemClock.elapsedRealtime();
+                music.progress.playing(music.trackStartMs);
             } else {
                 music.playedMs += SystemClock.elapsedRealtime() - music.trackStartMs;
             }

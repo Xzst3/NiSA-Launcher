@@ -4,7 +4,7 @@
 
 我希望平时上车能直接看到车速和正在播放的歌，打开导航只需点一下常用应用。停车时可以切到极简封面，换成自己喜欢的壁纸。
 
-**当前版本 v1.1.16** · [更新记录](CHANGELOG.md) · [上游项目原版说明](https://github.com/ybshayu/NiSA-Launcher/blob/be62bac6099f571ca30eeb346156203a7e7ab831/README.md)
+**当前版本 v1.1.17** · [更新记录](CHANGELOG.md) · [上游项目原版说明](https://github.com/ybshayu/NiSA-Launcher/blob/be62bac6099f571ca30eeb346156203a7e7ab831/README.md)
 
 ## 适合哪些车机
 
@@ -36,7 +36,7 @@
 - **应用栏**　在桌面外观中选择五格或六格。第一格固定为「应用」，其余位置使用车机安装的真实应用图标。长按图标拖到目标位置，松手保存顺序。长按后原地松手可替换或移除，点空位添加。三个桌面分别记住排列。
 - **拖到桌面**　在应用列表长按图标，拖到顶部提示框停留约 0.35 秒。保持按住，回到桌面后拖到常用栏的目标位置松手。图标插入落点，后面的快捷方式向右或向下顺移。满栏时末尾的快捷方式自动移出，应用仍保留在列表里。拖入已有快捷方式只会移动它。
 - **应用列表**　按行从左上角排列。左右滑动可依次切换应用、壁纸和设置。可以搜索名称，筛选常用、下载或系统应用。长按拖动可跨行调整顺序，移出列表松手取消。筛选或搜索时只调整当前结果的顺序。长按后原地松手可设为常用或隐藏，点「整理」可找回隐藏应用。
-- **音乐卡片**　轻点封面或曲名，默认打开上次识别到的播放器。长按可指定蓝牙音乐、Poweramp 等应用，选中后立即打开并记住选择。若原车播放器名称特殊，可从「其他应用」中选。点「跟随上次播放」恢复自动模式。在音乐组件内左滑下一首、右滑上一首，拖动进度条调整播放位置。组件外左右滑动切换桌面。播放键和手势始终控制当前音源。Poweramp 暂停后保留曲名、封面和进度，点播放继续。在 Android 4.x 上，连续两次确认播放器进程已退出后才清空。系统限制进程可见性时可能保留上次信息。
+- **音乐卡片**　轻点封面或曲名，默认打开上次识别到的播放器。长按可指定蓝牙音乐、Poweramp 等应用，选中后立即打开并记住选择。若原车播放器名称特殊，可从「其他应用」中选。点「跟随上次播放」恢复自动模式。在音乐组件内左滑下一首、右滑上一首，拖动进度条调整播放位置。组件外左右滑动切换桌面。播放键和手势始终控制当前音源。Poweramp 暂停后保留曲名、封面和进度，点播放继续。暂停时切到另一首歌，进度条立即归零。快速切回上一首也从零显示。在 Android 4.x 上，连续两次确认播放器进程已退出后才清空。系统限制进程可见性时可能保留上次信息。
 - **真实频谱**　日常桌面和全景座舱从 Android 输出混音读取频谱，32 根音柱从左侧高频排到右侧低频。只在前台播放时采集。暂停后音柱收成白色虚线，保留 5 秒再淡出。未获得过有效信号时隐藏。原车蓝牙、USB、收音机可能绕过安卓混音。
 - **封面律动**　在日常桌面或全景座舱的「桌面外观 → 封面律动」中选「波形」（默认）、「音柱」或「关闭」。律动跟随时钟位置，底栏收起后仍可显示。彩色波形沿用 v1.1.11 的流动曲线，起伏幅度随实测频谱变化。音柱仍跟随各频段强度。暂停或切歌时波形收成彩线，音柱变成白色虚线，持续无信号 5 秒后淡出。关闭封面律动不影响另外两个桌面。
 - **外观**　日常桌面和全景座舱提供同一套外观面板，深浅配色和四档磨砂强度保持同步。从控制中心进入桌面外观时，背景保持同样的暗度。点按选档，也可以滑动后松手生效。玻璃使用缩小的壁纸采样并缓存绘制结果。
@@ -60,7 +60,7 @@ build.cmd
 
 构建脚本直接调用 Android SDK 工具，无需 Android Studio 或 Gradle。首次构建会在 `launcher\keystore\` 生成本地调试签名，版本化安装包输出到 `launcher\build\out\`。覆盖安装需使用同一签名，请保留自己的密钥。构建脚本默认保留历史版本。
 
-[布局测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/CockpitLayoutTest.java)、[应用排序测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/AppOrderTest.java)、[日历与天气测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/CardCalendarTest.java)、[暂停收尾测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/RhythmHoldTest.java)、[封面律动测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/CoverRhythmTest.java)、[频谱测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/SpectrumBandsTest.java)、[播放器测试](launcher/app/src/test/java/io/github/ybshayu/ns/data/MusicTargetTest.java) 和 [车速测试](launcher/app/src/test/java/io/github/ybshayu/ns/data/SpeedTrendTest.java) 可直接在主机 JDK 上运行，不需要连接车辆。
+[布局测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/CockpitLayoutTest.java)、[应用排序测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/AppOrderTest.java)、[日历与天气测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/CardCalendarTest.java)、[暂停收尾测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/RhythmHoldTest.java)、[封面律动测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/CoverRhythmTest.java)、[频谱测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/SpectrumBandsTest.java)、[切歌进度测试](launcher/app/src/test/java/io/github/ybshayu/ns/data/TrackProgressTest.java)、[播放器测试](launcher/app/src/test/java/io/github/ybshayu/ns/data/MusicTargetTest.java) 和 [车速测试](launcher/app/src/test/java/io/github/ybshayu/ns/data/SpeedTrendTest.java) 可直接在主机 JDK 上运行，不需要连接车辆。
 
 ## 致谢与许可
 

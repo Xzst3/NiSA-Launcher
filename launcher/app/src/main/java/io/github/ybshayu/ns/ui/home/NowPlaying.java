@@ -20,6 +20,12 @@ final class NowPlaying extends View {
     private int page;
     private float cx,cy,step,downX,downY,drag=-1;
     private boolean moved,choosing,tracking;
+    private DataHub.Music dragSource;
+    private int dragRevision;
+
+    private void cancelStaleDrag(){
+        if(drag>=0&&(dragSource!=hub.now||dragRevision!=dragSource.trackRevision))cancelTouch();
+    }
     boolean tracking(){return tracking;}
     private void cancelTouch(){
         removeCallbacks(hold);
@@ -89,6 +95,7 @@ final class NowPlaying extends View {
     }
     private static String safe(String s){return s==null?"":s;}
     protected void onDraw(Canvas c){
+        cancelStaleDrag();
         DataHub.Music m=hub.now;
         updateCover(m,false);
         float w=getWidth(),h=getHeight(),rad=album.width()*.165f;
@@ -138,6 +145,7 @@ final class NowPlaying extends View {
                 && Math.abs(y-cy)<=Math.max(34,getHeight()*.105f)&&Math.abs(x-cx)<step*1.5f;
     }
     public boolean onTouchEvent(MotionEvent e){
+        cancelStaleDrag();
         float x=e.getX(),y=e.getY();
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
@@ -147,6 +155,7 @@ final class NowPlaying extends View {
                     pressedKey=Math.round((x-cx)/step);invalidate();
                 }
                 if(!track.isEmpty()&&Math.abs(y-track.centerY())<=25&&hub.now.durationMs>0&&hub.now.source!=1){
+                    dragSource=hub.now;dragRevision=dragSource.trackRevision;
                     drag=ratio(x);invalidate();
                 }
                 if(pressedKey==2&&drag<0&&(track.isEmpty()||y<track.centerY()-25))

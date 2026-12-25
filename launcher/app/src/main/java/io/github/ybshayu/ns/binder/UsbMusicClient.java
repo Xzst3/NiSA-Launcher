@@ -78,6 +78,9 @@ public final class UsbMusicClient {
 
     /* ---- 缓存：全部由回调写，DataHub 每秒读 ---- */
     private volatile String track = "";
+    private long trackIndex = -1;
+    private volatile int trackRevision;
+
     private volatile String artist = "";
     private volatile String album = "";
     private volatile long duration;
@@ -224,6 +227,8 @@ public final class UsbMusicClient {
     }
 
     /* ---------------- 给 DataHub 读的缓存 ---------------- */
+
+    public int trackRevision() { return trackRevision; }
 
     public String track() {
         return track == null ? "" : track;
@@ -380,19 +385,25 @@ public final class UsbMusicClient {
                     case 5: {
                         // syncUsbMusicInfo：曲目变了
                         if (data.readInt() == 0) break;
-                        data.readLong();                       // index
+                        long index = data.readLong();
                         String n = data.readString();
                         String ar = data.readString();
                         String al = data.readString();
                         // 封面 Bitmap 这里不取（实测恒 null），但要读掉，否则 Parcel 位置错
                         data.readParcelable(android.graphics.Bitmap.class.getClassLoader());
-                        track = n == null ? "" : n;
+                        String title = n == null ? "" : n;
+                        boolean changed = !track.equals(title)
+                                || (index >= 0 && trackIndex >= 0 && index != trackIndex)
+                                || (ar != null && !ar.isEmpty() && !artist.isEmpty() && !artist.equals(ar));
+                        trackIndex = index;
+                        track = title;
                         artist = ar == null ? "" : ar;
                         album = al == null ? "" : al;
-                        position = 0;
-                        lastPos = 0;
-                        lastPosChangeAt = SystemClock.elapsedRealtime();
-                        playing = true;
+                        if (changed) {
+                            // Metadata alone is not evidence that a paused player resumed.
+                            position = lastPos = duration = 0;
+                            trackRevision++;
+                        }
                         break;
                     }
                     case 7: {

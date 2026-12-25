@@ -47,6 +47,7 @@ final class PowerampClient extends BroadcastReceiver {
         loaded=false;missing=0;slot.playing=false;slot.artwork=null;
         slot.title=slot.artist=slot.album="";
         slot.playedMs=slot.durationMs=lastQuery=0;trackId=-1;
+        slot.progress.clear();slot.trackRevision++;
     }
     boolean available(){return loaded&&slot.hasData();}
     // A paused service can report STOPPED while the app process and queue still exist.
@@ -89,6 +90,8 @@ final class PowerampClient extends BroadcastReceiver {
             Bundle data=event.getExtras();
             if(data==null)return;
             long now=SystemClock.elapsedRealtime();
+            long stamp=number(data,"ts",0);
+            if(slot.progress.stale(stamp))return;
             if(!isInitialStickyBroadcast())missing=0;
             if(TRACK.equals(action)){
                 Bundle b=data.getBundle("track");
@@ -98,9 +101,11 @@ final class PowerampClient extends BroadcastReceiver {
                 if(title.length()==0)return;
                 boolean changed=(id>=0&&trackId>=0&&id!=trackId)||!title.equals(slot.title)
                         ||(artist.length()>0&&slot.artist.length()>0&&!artist.equals(slot.artist));
+                boolean first=!loaded;
                 if(changed){
-                    trackId=id;slot.playedMs=0;slot.trackStartMs=now;
-                    slot.artwork=null;slot.durationMs=0;
+                    trackId=id;
+                    if(!first)slot.beginTrack(now,stamp);
+                    slot.artwork=null;
                 }else if(id>=0)trackId=id;
                 loaded=true;
                 slot.title=title;
@@ -110,7 +115,9 @@ final class PowerampClient extends BroadcastReceiver {
                 if(duration<=0)duration=Math.max(0,number(b,"dur",0))*1000L;
                 if(duration>0)slot.durationMs=duration;
                 long pos=number(data,"pos",-1);
-                if(pos>0||changed&&pos==0){slot.playedMs=pos*1000L;slot.trackStartMs=now;}
+                // Only the initial snapshot can restore a saved position. A new track
+                // must start empty even if TRACK_CHANGED repeats the old paused position.
+                if(first&&pos>0){slot.playedMs=pos*1000L;slot.trackStartMs=now;}
             }else if(STATUS.equals(action)){
                 // Poweramp 700+ uses state, earlier versions send status and paused.
                 int state=(int)number(data,"state",-1);
@@ -118,18 +125,22 @@ final class PowerampClient extends BroadcastReceiver {
                 boolean playing=(state>=0?state==1:legacy==1)&&!data.getBoolean("paused",false);
                 if(slot.playing)slot.playedMs+=Math.max(0,now-slot.trackStartMs);
                 long pos=number(data,"pos",-1);
-                if(pos>0||playing&&pos==0)slot.playedMs=pos*1000L;
+                if(playing)slot.progress.playing(now);
+                // Some resume notifications contain a placeholder zero before TPOS_SYNC.
+                boolean resumeZero=playing&&!slot.playing&&pos==0&&slot.playedMs>0;
+                boolean valid=!resumeZero&&(pos>0||playing&&pos==0)&&slot.progress.accepts(now,pos*1000L);
+                if(valid)slot.playedMs=pos*1000L;
                 if(slot.durationMs>0)slot.playedMs=Math.min(slot.durationMs,slot.playedMs);
                 slot.playing=playing;slot.trackStartMs=now;
                 if(isInitialStickyBroadcast()&&playing){
                     // A saved status may predate launch by minutes. Ask the active service once.
-                    long ts=number(data,"ts",0),age=System.currentTimeMillis()-ts;
-                    if(pos>=0&&ts>0&&age>0&&age<slot.durationMs)slot.playedMs+=age;
+                    long age=System.currentTimeMillis()-stamp;
+                    if(valid&&stamp>0&&age>0&&age<slot.durationMs)slot.playedMs+=age;
                     requestPosition();
                 }
             }else if(SYNC.equals(action)){
                 long pos=number(data,"pos",-1);
-                if(pos<0||(!slot.playing&&pos==0&&slot.playedMs>0))return;
+                if(!slot.progress.accepts(now,pos*1000L)||(!slot.playing&&pos==0&&slot.playedMs>0))return;
                 slot.playedMs=pos*1000L;slot.trackStartMs=now;
             }else if(ART.equals(action)){
                 Object bitmap=data.get("aaBitmap");
@@ -154,7 +165,7 @@ final class PowerampClient extends BroadcastReceiver {
         if(cmd==SEEK)i.putExtra("pos",(int)Math.max(0,posMs/1000));
         try{
             if(context.startService(i)==null)return;
-            if(cmd==SEEK){slot.playedMs=posMs;slot.trackStartMs=SystemClock.elapsedRealtime();hub.notifyMusic();}
+            if(cmd==SEEK){slot.progress.seek();slot.playedMs=posMs;slot.trackStartMs=SystemClock.elapsedRealtime();hub.notifyMusic();}
         }catch(RuntimeException e){android.util.Log.w("NiSA.Poweramp","Player unavailable");}
     }
 }
