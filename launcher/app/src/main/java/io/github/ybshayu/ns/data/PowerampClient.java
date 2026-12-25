@@ -26,6 +26,8 @@ final class PowerampClient extends BroadcastReceiver {
     private long lastProbe;
     private int missing;
     private long lastQuery,trackId=-1;
+    // Poweramp 709 sends AA_CHANGED independently, often just once per album/folder.
+    private long artworkStamp;
     PowerampClient(Context context,DataHub hub){
         this.context=context;this.hub=hub;slot.source=-2;
     }
@@ -47,6 +49,7 @@ final class PowerampClient extends BroadcastReceiver {
         loaded=false;missing=0;slot.playing=false;slot.artwork=null;
         slot.title=slot.artist=slot.album="";
         slot.playedMs=slot.durationMs=lastQuery=0;trackId=-1;
+        artworkStamp=0;
         slot.progress.clear();slot.trackRevision++;
     }
     boolean available(){return loaded&&slot.hasData();}
@@ -91,6 +94,17 @@ final class PowerampClient extends BroadcastReceiver {
             if(data==null)return;
             long now=SystemClock.elapsedRealtime();
             long stamp=number(data,"ts",0);
+            if(ART.equals(action)){
+                // A shared or sticky bitmap can legitimately predate the latest track.
+                if(stamp>0&&stamp<artworkStamp)return;
+                Object bitmap=data.get("aaBitmap");
+                if(bitmap instanceof Bitmap)slot.artwork=(Bitmap)bitmap;
+                else if(data.getBoolean("delayed",false))return;
+                else slot.artwork=null;
+                if(stamp>0)artworkStamp=stamp;
+                hub.notifyMusic();
+                return;
+            }
             if(slot.progress.stale(stamp))return;
             if(!isInitialStickyBroadcast())missing=0;
             if(TRACK.equals(action)){
@@ -105,7 +119,6 @@ final class PowerampClient extends BroadcastReceiver {
                 if(changed){
                     trackId=id;
                     if(!first)slot.beginTrack(now,stamp);
-                    slot.artwork=null;
                 }else if(id>=0)trackId=id;
                 loaded=true;
                 slot.title=title;
@@ -142,9 +155,6 @@ final class PowerampClient extends BroadcastReceiver {
                 long pos=number(data,"pos",-1);
                 if(!slot.progress.accepts(now,pos*1000L)||(!slot.playing&&pos==0&&slot.playedMs>0))return;
                 slot.playedMs=pos*1000L;slot.trackStartMs=now;
-            }else if(ART.equals(action)){
-                Object bitmap=data.get("aaBitmap");
-                if(bitmap instanceof Bitmap)slot.artwork=(Bitmap)bitmap;
             }else return;
             hub.notifyMusic();
         }catch(RuntimeException e){
