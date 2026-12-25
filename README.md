@@ -1,67 +1,69 @@
-# NiSA 桌面 · 别克昂科拉个人版
+<p align="center">
+  <img src="launcher/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="76" height="76" alt="NiSA 桌面图标">
+</p>
 
-我自己的车是 **别克昂科拉（Buick Encore）**，车机运行 **Android 4.4.4（API 19）**。这版桌面是我为这台车机改的。项目基于 [ybshayu/NiSA-Launcher](https://github.com/ybshayu/NiSA-Launcher) 二次开发，保留原项目的车机服务接口，重新设计了三个横屏桌面。
+<h1 align="center">NiSA 车机桌面</h1>
 
-我希望平时上车能直接看到车速和正在播放的歌，打开导航只需点一下常用应用。停车时可以切到极简封面，换成自己喜欢的壁纸。
+<p align="center">别克昂科拉个人版 · Android 4.4.4</p>
 
-**当前版本 v1.1.8** · [更新记录](CHANGELOG.md) · [上游项目原版说明](https://github.com/ybshayu/NiSA-Launcher/blob/be62bac6099f571ca30eeb346156203a7e7ab831/README.md)
+<p align="center">
+  <a href="https://github.com/Xzst3/NiSA-Launcher/releases/download/v1.1.18/NisaLauncher_v1.1.18.apk"><strong>下载 APK · v1.1.18</strong></a>
+  &nbsp; · &nbsp; <a href="docs/guide.md">使用指南</a>
+  &nbsp; · &nbsp; <a href="https://github.com/Xzst3/NiSA-Launcher/tree/v1.1.18">本版源码</a>
+</p>
 
-## 适合哪些车机
+![日常桌面，左侧显示车速和白色昂科拉，中间是专辑封面和播放控制，右侧是月历，底部为常用应用](docs/showcase/daily.webp)
 
-| 项目 | 适配情况 |
-| --- | --- |
-| 自用车型 | 别克昂科拉，Android 4.4.4 横屏车机。不同年份和改装主机的硬件接口可能不同。 |
-| 系统版本 | 最低安装版本为 Android 4.1（API 16），目标版本为 Android 4.4（API 19）。Android 4.0 不在支持范围内。 |
-| 屏幕 | 按横屏可用空间排版。布局测试覆盖 800×480、1024×600、1280×720、1920×1080 等十种尺寸。 |
-| 其他安卓车机 | 可先试用桌面、应用列表、壁纸和音乐组件。原车数据能否显示取决于主机提供的服务和权限，单凭车型或安卓版本无法判断。 |
-| 验证范围 | 已在雷电 3.127（Android 5.1.1，1920×1080）检查界面和 Poweramp 联动。Android 4.4.4 实车上的车速、油量、里程、原车音源和状态栏行为仍需验证。 |
+我的昂科拉还在用 Android 4.4.4。我想让这块老屏幕一亮起来，就能看清车速、认出正在放的歌，点一下就进导航。于是我给它做了三种横屏布局。
 
-上游项目面向 HSAE NTDA3 平台。本分支沿用了相关接口，尚未验证昂科拉各款主机是否提供兼容服务。
+上图是**日常桌面**。在音乐卡片上左右滑动能切歌，在卡片外滑动就能切换到下面两种布局。
 
-## 三个桌面
+| 全景座舱 | 极简封面 |
+| :---: | :---: |
+| [![全景座舱，放大的车速与白色车模，两条红色线表示正在减速](docs/showcase/panorama.webp)](docs/showcase/panorama.webp) | [![极简封面，收起底栏后只留下时间、日期和自选壁纸](docs/showcase/cover.webp)](docs/showcase/cover.webp) |
+| 放大车速和车模。加速时拖尾亮蓝，减速时变红。 | 壁纸缓缓移动，时钟留在原位。轻点画面唤回底栏。 |
 
-左右滑动切换桌面，也可以从屏幕顶部下拉，在控制中心点 **屏幕模式**。
+<sub>界面截自雷电 3.127，分辨率为 1920 × 1080。车速为演示数据，拖尾根据速度变化绘制，不代表实际刹车或动能回收。</sub>
 
-| 模式 | 主要内容 |
-| --- | --- |
-| 日常桌面 | 左侧显示车速和白色车模，中间控制音乐，右侧默认显示月历，可切换到天气。底部是常用应用。 |
-| 全景座舱 | 放大车速和车模，应用栏移到左侧。右侧显示本周日历或天气，下方是音乐，收到有效数据时可显示油量和里程。 |
-| 极简封面 | 时间和日期位置固定，壁纸缓慢移动。轻点封面显示或收起底栏，长按打开桌面外观。 |
+## 这台车机能用吗？
 
-## 常用操作
+- **老款安卓横屏车机**　最低 Android 4.1（API 16），目标 Android 4.4（API 19）。布局测试覆盖 800×480、1024×600、1280×720、1920×1080 等 10 种尺寸。
+- **原车数据**　沿用上游 HSAE NTDA3 接口。车速、油量、里程和原车音源取决于主机服务。雷电上已检查界面和 Poweramp 联动，昂科拉 Android 4.4.4 实车数据仍待验证。
+- **Android 14**　系统会拦截这版 APK 的常规新安装，详见 [Android 安装限制](https://developer.android.com/about/versions/14/behavior-changes-all?hl=zh-cn#minimum-target-api-level)。
 
-- **状态栏**　日常桌面和全景座舱左上角的时间可以点开桌面外观。顶栏的玻璃、时间和图标随当前桌面的深浅配色切换，磨砂强度固定。点右上角的图标区打开控制中心。Wi-Fi、蓝牙的连接开关与状态图标的显示开关相互独立。
-- **日历和天气**　日常桌面与全景座舱共用一个选择，默认日历。长按卡片可选日历、天气或设置城市，轻点天气可刷新。离线或没有有效天气时显示日历。之前选过天气时，恢复联网后日历下方会出现「显示天气」提示，点一下才切换。点 × 保留日历，之后可长按重新选择。
-- **切到其他应用**　NiSA 只在自己的窗口内隐藏系统状态栏。进入导航、音乐等外部应用后，NiSA 顶栏随桌面一起隐藏，系统栏是否可见由当前应用和车机系统决定。
-- **应用栏**　在桌面外观中选择五格或六格。第一格固定为「应用」，其余位置使用车机安装的真实应用图标。长按图标拖到目标位置，松手保存顺序。长按后原地松手可替换或移除，点空位添加。三个桌面分别记住排列。
-- **应用列表**　按行从左上角排列。可以搜索名称，筛选常用、下载或系统应用。长按拖动可跨行调整顺序，移出列表松手取消。筛选或搜索时只调整当前结果的顺序。长按后原地松手可设为常用或隐藏，点「整理」可找回隐藏应用。
-- **音乐卡片**　轻点封面或曲名，默认打开上次识别到的播放器。长按可指定蓝牙音乐、Poweramp 等应用，选中后立即打开并记住选择。若原车播放器名称特殊，可从「其他应用」中选。点「跟随上次播放」恢复自动模式。在音乐组件内左滑下一首、右滑上一首，拖动进度条调整播放位置。组件外左右滑动切换桌面。播放键和手势始终控制当前音源。
-- **真实频谱**　日常桌面和全景座舱从 Android 输出混音读取频谱，32 根音柱从左侧高频排到右侧低频。只在前台播放时显示，静音、缺少有效信号或系统不支持时隐藏。原车蓝牙、USB、收音机可能绕过安卓混音。
-- **外观**　每个桌面独立保存浅色或深色样式和四档磨砂强度。点按选档，也可以滑动后松手生效。玻璃使用缩小的壁纸采样并缓存绘制结果。
-- **导航**　把已安装的导航应用放进应用栏，点图标直接进入导航。首页不内嵌地图。
+停车后[下载安装包](https://github.com/Xzst3/NiSA-Launcher/releases/latest)，安装并打开「NiSA桌面」。按车机主页键，如果系统弹出桌面选择框，建议先选「仅此一次」，确认能正常返回原桌面后再设为默认。
 
-## 车速和音乐从哪里来
+## 先把桌面调成你习惯的样子
 
-[车速逻辑](launcher/app/src/main/java/io/github/ybshayu/ns/data/SpeedTrend.java) 优先使用车辆服务和诊断数据，缺少有效数据时再尝试 GPS 或导航广播。连续 2.6 秒没有有效样本时显示占位符。两侧线条根据车速变化表现加减速，红色表示速度下降，无法据此判断刹车踏板状态或实际动能回收。
+| 控制中心 | 桌面外观 |
+| :---: | :---: |
+| [![控制中心，可调整 Wi-Fi、蓝牙和顶栏图标，底部为桌面外观与屏幕模式](docs/showcase/controls.webp)](docs/showcase/controls.webp) | [![桌面外观，提供深浅色、四档磨砂、导航栏图标数量和封面律动选项](docs/showcase/appearance.webp)](docs/showcase/appearance.webp) |
 
-[Poweramp 适配](launcher/app/src/main/java/io/github/ybshayu/ns/data/PowerampClient.java) 通过 [Poweramp 公开接口](https://github.com/maxmpz/powerampapi/tree/master/poweramp_api_lib) 接收曲目、歌手、专辑封面和播放进度。在 Poweramp build 709 上验证过播放中启动桌面和切歌后更新。封面由播放器提供。原车蓝牙、USB 和收音机仍依赖兼容的车机服务。
+1. **换布局和配色**　在日常桌面或全景座舱点右上角，选「屏幕模式」或「桌面外观」。深浅配色和四档磨砂会同步到控制中心和封面底栏。
+2. **把导航放到顺手的位置**　在应用列表长按图标，拖到顶部提示框稍停，别松手。回到桌面后拖到想放的位置，后面的图标会依次让位。
+3. **选播放器和律动**　长按专辑封面指定播放器。播放时，日常桌面和全景座舱显示真实频谱。极简封面可选彩色波形、白色音柱或关闭。音源无法读取时自动隐藏。
+4. **换成自己的壁纸**　进入「设置 → 桌面 → 封面壁纸」。日常桌面与全景座舱默认显示日历，长按卡片可以选天气。
 
-[Android Visualizer](https://developer.android.com/reference/android/media/audiofx/Visualizer) 读取系统混音需要 `RECORD_AUDIO` 和 `MODIFY_AUDIO_SETTINGS` 两项权限。桌面只读取频域数据，不打开麦克风，不保存或上传音频。
+更多操作见[使用指南](docs/guide.md)，包括蓝牙音乐、Poweramp 续播、应用排序和车速来源。
 
-## 从源码构建
+## 源码与构建
 
-使用 Windows、JDK 17、Android SDK Platform 19 和 Build Tools 30.0.3。把 `JAVA_HOME` 和 `ANDROID_SDK` 分别指向 JDK 和 SDK 根目录。在仓库根目录运行下列命令。
+这里展示的是 [v1.1.18](https://github.com/Xzst3/NiSA-Launcher/tree/v1.1.18)。**继续二次开发，请从 [dev 分支](https://github.com/Xzst3/NiSA-Launcher/tree/dev) 开始。** `main` 的应用代码仍停在 v1.1.8。[查看所有发布版本](https://github.com/Xzst3/NiSA-Launcher/releases)
+
+Windows 下准备 JDK 17、Android SDK Platform 19 和 Build Tools 30.0.3，设置好 `JAVA_HOME` 与 `ANDROID_SDK` 后运行以下命令。
 
 ```cmd
+git clone --branch dev https://github.com/Xzst3/NiSA-Launcher.git
+cd NiSA-Launcher
 build.cmd
 ```
 
-构建脚本直接调用 Android SDK 工具，无需 Android Studio 或 Gradle。首次构建会在 `launcher\keystore\` 生成本地调试签名，版本化安装包输出到 `launcher\build\out\`。覆盖安装需使用同一签名，请保留自己的密钥。构建脚本默认保留历史版本。
+安装包输出到 `launcher\build\out\`。无需 Android Studio 或 Gradle。[构建与测试说明](docs/guide.md#构建与测试) · [更新日志](https://github.com/Xzst3/NiSA-Launcher/blob/dev/CHANGELOG.md)
 
-[布局测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/CockpitLayoutTest.java)、[应用排序测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/AppOrderTest.java)、[日历与天气测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/CardCalendarTest.java)、[频谱测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/SpectrumBandsTest.java)、[播放器测试](launcher/app/src/test/java/io/github/ybshayu/ns/data/MusicTargetTest.java) 和 [车速测试](launcher/app/src/test/java/io/github/ybshayu/ns/data/SpeedTrendTest.java) 可直接在主机 JDK 上运行，不需要连接车辆。
+如果这版桌面让你的老车机更好用了，欢迎点个 **Star**，或把它分享给还在用 Android 4.x 车机的朋友。
 
 ## 致谢与许可
 
-感谢 [NiSA Launcher](https://github.com/ybshayu/NiSA-Launcher) 的原作者。玻璃边缘和封面动效参考 [Aerial Lite](https://github.com/pengchujin/aerial-tv/tree/main/lite)，应用搜索与管理参考 [Lawnchair](https://github.com/LawnchairLauncher/docs/blob/main/help/core-features/search.md) 和 [Fossify Launcher](https://github.com/FossifyOrg/Launcher)。
+基于 [ybshayu/NiSA-Launcher](https://github.com/ybshayu/NiSA-Launcher) 二次开发。感谢原作者开放车机服务接口和源码。玻璃边缘与封面动效参考 [Aerial Lite](https://github.com/pengchujin/aerial-tv/tree/main/lite)，应用管理参考 [Lawnchair](https://github.com/LawnchairLauncher/Launcher) 和 [Fossify Launcher](https://github.com/FossifyOrg/Launcher)。
 
-本项目为个人改版，与别克、通用汽车及相关厂商无隶属或合作关系。请在停车时安装和调试。代码沿用 [GPL-3.0](LICENSE)，保留[原项目声明](NOTICE)。字体及图标许可见 [Inter OFL](launcher/app/src/main/assets/cockpit/Inter-OFL.txt) 和 [Material 许可](launcher/app/src/main/assets/cockpit/Material-LICENSE.txt)。第三方壁纸、商标和其他媒体的权利归各自权利人所有。
+个人改版，与别克、通用汽车及相关厂商无隶属或合作关系。代码沿用 [GPL-3.0](LICENSE)，保留[原项目声明](NOTICE)。[Inter 字体许可](launcher/app/src/main/assets/cockpit/Inter-OFL.txt) · [Material 图标许可](launcher/app/src/main/assets/cockpit/Material-LICENSE.txt)。第三方壁纸、专辑封面和商标归各自权利人所有。
