@@ -2,12 +2,8 @@ package io.github.ybshayu.ns.ui.home;
 
 import java.util.Calendar;
 
-/** Calendar and weather share a card, with Monday as the first column. */
+/** Local month and week grids, with Monday as the first column. */
 final class CardCalendar {
-    static boolean showWeather(boolean selected,boolean connected,boolean usable){
-        return selected && connected && usable;
-    }
-
     final int[] week=new int[7];
     int today,month,year,column,offset,count,rows,hour;
     private final Calendar cal=Calendar.getInstance();

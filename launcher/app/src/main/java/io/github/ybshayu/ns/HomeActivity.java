@@ -1628,7 +1628,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
 
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
-        if (home != null && home.hasMenu()) return super.dispatchTouchEvent(ev);
+        if (home != null && (home.hasMenu() || home.draggingApps())) return super.dispatchTouchEvent(ev);
         if (current==PAGE_APPS && ((AppsPage)pages[current]).hasOverlay()) return super.dispatchTouchEvent(ev);
         if (current==PAGE_SETTINGS && ((SettingsPage)pages[current]).hasOverlay()) return super.dispatchTouchEvent(ev);
         if (current==PAGE_WALLPAPER && ((WallpaperPage)pages[current]).hasOverlay()) return super.dispatchTouchEvent(ev);

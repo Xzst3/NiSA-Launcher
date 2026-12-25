@@ -13,9 +13,21 @@ public final class CardCalendarTest {
         return result;
     }
     public static void main(String[] args){
-        for(int bits=0;bits<8;bits++){
-            check(CardCalendar.showWeather((bits&4)!=0,(bits&2)!=0,(bits&1)!=0)==(bits==7));
-        }
+        WeatherChoice choice=WeatherChoice.restore(false,false);
+        check(choice==WeatherChoice.CALENDAR);
+        check(!choice.connected(true).showsOffer(true,true));
+        check(!choice.connected(false).connected(true).showsWeather(true,true));
+        choice=WeatherChoice.WEATHER.connected(true);
+        check(choice.showsWeather(true,true) && !choice.showsWeather(false,true));
+        choice=choice.connected(false);
+        check(choice==WeatherChoice.OFFER && !choice.showsOffer(false,true));
+        choice=choice.connected(true);
+        check(!choice.showsWeather(true,true) && !choice.showsOffer(true,false));
+        check(choice.showsOffer(true,true));
+        check(WeatherChoice.restore(false,true).connected(true)==WeatherChoice.OFFER);
+        choice=WeatherChoice.CALENDAR;
+        check(!choice.connected(false).connected(true).showsOffer(true,true));
+        check(WeatherChoice.WEATHER.connected(false)==WeatherChoice.OFFER);
         CardCalendar leap=grid(2024,2,29);
         check(leap.count==29 && leap.column==3 && leap.offset==3);
         check(Arrays.equals(leap.week,new int[]{26,27,28,29,1,2,3}));

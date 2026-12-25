@@ -14,6 +14,9 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import io.github.ybshayu.ns.ui.AppDrag;
+import io.github.ybshayu.ns.ui.AppOrder;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -236,10 +239,11 @@ public class AppsPage extends Page implements AppRepo.Listener {
     }
 
     public boolean hasOverlay(){
-        return menu!=null||editing||input.hasFocus()||input.length()>0;
+        return grid.drag.active()||menu!=null||editing||input.hasFocus()||input.length()>0;
     }
 
     public boolean closeTop(){
+        if(grid.drag.active()){grid.drag.cancel();return true;}
         if(menu!=null){dismissUninstallOverlay();return true;}
         if(hidden){hidden=false;update(true);return true;}
         if(selected!=null){selected=null;update(false);return true;}
@@ -251,6 +255,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
     }
 
     public void exitArrange(){
+        grid.drag.cancel();
         dismissUninstallOverlay();
         closeKeyboard();
         if(input.length()>0)input.setText("");
@@ -296,6 +301,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
     }
 
     private void update(boolean first){
+        grid.drag.cancel();
         List<String> ignored=prefs.getHiddenApps();
         List<String> fav=prefs.getFavApps();
         String query=editing?"":input.getText().toString().trim().toLowerCase(Locale.ROOT);
@@ -332,7 +338,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
         organiseText.setText(editing?"完成":"整理");
         organise.setBackground(button(editing?ACCENT:0x1fffffff,28));
         hiddenButton.setText(hidden?"返回整理":"已隐藏  "+countHidden);
-        editingHint.setText(hidden?"点按应用恢复显示":selected==null?"选择两个应用交换位置":"再选一个应用交换位置");
+        editingHint.setText(hidden?"点按应用恢复显示":selected==null?"长按拖动，或点两个应用交换":"再选一个应用交换位置");
         String msg;
         if(hidden)msg="没有隐藏的应用";
         else if(query.length()>0)msg="没有匹配的应用";
@@ -348,6 +354,35 @@ public class AppsPage extends Page implements AppRepo.Listener {
 
     private final class DrawerGrid extends GridView {
         private int cols=6,cellHeight=168,iconSize=84;
+        private final AppDrag drag=new AppDrag(this,0){
+            protected void drop(int from,int to){
+                ArrayList<String> order=new ArrayList<String>(ordered().keySet());
+                ArrayList<String> subset=new ArrayList<String>();
+                for(AppRepo.Entry app:visible)subset.add(app.pkg);
+                if(AppOrder.moveVisible(order,subset,from,to)){
+                    prefs.setAppOrder(order);
+                    selected=null;update(false);
+                }
+            }
+            protected void menu(int index){
+                if(!editing&&index<visible.size())openMenu(visible.get(index));
+            }
+        };
+        @Override public boolean dispatchTouchEvent(MotionEvent e){
+            return drag.handle(e)||super.dispatchTouchEvent(e);
+        }
+        @Override protected boolean drawChild(Canvas c,View child,long time){
+            if(!drag.active())return super.drawChild(c,child,time);
+            c.save();
+            try{return drag.position(c,child)&&super.drawChild(c,child,time);}
+            finally{c.restore();}
+        }
+        @Override protected void dispatchDraw(Canvas c){
+            drag.beforeDraw();super.dispatchDraw(c);drag.draw(c);
+        }
+        @Override protected void onDetachedFromWindow(){
+            drag.cancel();super.onDetachedFromWindow();
+        }
         DrawerGrid(Context context){
             super(context);
             setVerticalScrollBarEnabled(false);
@@ -439,7 +474,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
             });
             setOnLongClickListener(new OnLongClickListener(){
                 public boolean onLongClick(View v){
-                    if(!editing)openMenu(item);
+                    if(!hidden)grid.drag.begin(v);
                     return true;
                 }
             });

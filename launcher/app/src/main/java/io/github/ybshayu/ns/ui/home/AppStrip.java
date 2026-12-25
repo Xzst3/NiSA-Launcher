@@ -12,6 +12,9 @@ import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import io.github.ybshayu.ns.ui.AppDrag;
+import io.github.ybshayu.ns.ui.AppOrder;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -41,9 +44,25 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
     private static final String[] MUSIC={"com.netease.cloudmusic","com.tencent.qqmusic","cn.kuwo.kwmusiccar",
             "com.kugou.android",MusicTarget.POWERAMP,MusicTarget.BLUETOOTH,MusicTarget.USB,MusicTarget.RADIO};
     private int page,ink;
+    private final AppDrag drag=new AppDrag(this,1){
+        protected void drop(int from,int to){
+            if(to<slots()&&AppOrder.move(order,from,to))save();
+        }
+        protected void menu(int index){edit(index);}
+    };
+    boolean dragging(){return drag.active();}
+    @Override public boolean dispatchTouchEvent(MotionEvent e){
+        return drag.handle(e)||super.dispatchTouchEvent(e);
+    }
+    @Override protected boolean drawChild(Canvas c,View child,long time){
+        if(!drag.active())return super.drawChild(c,child,time);
+        c.save();
+        try{return drag.position(c,child)&&super.drawChild(c,child,time);}
+        finally{c.restore();}
+    }
     private final Paint divider=new Paint(Paint.ANTI_ALIAS_FLAG);
     @Override protected void dispatchDraw(Canvas canvas){
-        super.dispatchDraw(canvas);
+        drag.beforeDraw();super.dispatchDraw(canvas);drag.draw(canvas);
         if(getChildCount()<2)return;
         View first=getChildAt(0);
         boolean side=getOrientation()==VERTICAL;
@@ -63,7 +82,7 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         setGravity(Gravity.CENTER);
     }
     protected void onAttachedToWindow(){super.onAttachedToWindow();repo.addListener(this);onAppsChanged();}
-    protected void onDetachedFromWindow(){repo.removeListener(this);super.onDetachedFromWindow();}
+    protected void onDetachedFromWindow(){drag.cancel();repo.removeListener(this);super.onDetachedFromWindow();}
     private String key(){return "pins."+page;}
     int slots(){return store.getInt("slots."+page,6)==5?5:6;}
     void slots(int count){
@@ -187,7 +206,7 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         else host.actions.onOpenApp(k,name(k));
     }
     private void rebuild(){
-        removeAllViews();
+        drag.cancel();removeAllViews();
         for(int i=0;i<slots();i++){
             final int slot=i;final String key=order.get(i);
             LinearLayout button=new LinearLayout(getContext());
@@ -215,7 +234,10 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
             LayoutParams text=new LayoutParams(-1,page==1?20:23);
             text.setMargins(4,page==1?3:4,4,0);button.addView(label,text);
             button.setOnClickListener(new OnClickListener(){public void onClick(View v){if(empty)choose(slot);else open(key);}});
-            button.setOnLongClickListener(new OnLongClickListener(){public boolean onLongClick(View v){edit(slot);return true;}});
+            button.setOnLongClickListener(new OnLongClickListener(){public boolean onLongClick(View v){
+                if(empty||slot==0)edit(slot);else drag.begin(v);
+                return true;
+            }});
             addView(button,page==1?new LayoutParams(-1,0,1):new LayoutParams(0,-1,1));
         }
     }

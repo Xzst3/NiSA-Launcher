@@ -67,8 +67,7 @@ public final class HomeScreen extends FrameLayout {
         photo=new CoverPhoto(c);addView(photo);
         glass=new GlassLayer(c,layout,photo,inner);addView(glass);
         drive=new DriveView(c,art,hub);addView(drive);
-        forecast=new ForecastView(c,art,hub);addView(forecast);
-        forecast.selectWeather(store.getBoolean("weatherCard",false));
+        forecast=new ForecastView(c,art,hub,store);addView(forecast);
         music=new NowPlaying(c,art,hub,this);addView(music);
         spectrum=new SpectrumView(c,art,music);addView(spectrum);
         strip=new AppStrip(c,this,repo,prefs,store);addView(strip);
@@ -89,7 +88,7 @@ public final class HomeScreen extends FrameLayout {
             if(page==1)toggle("metrics",true);else setPage(1,true);
         }});
         forecast.setOnClickListener(new OnClickListener(){public void onClick(View v){
-            if(store.getBoolean("weatherCard",false)){
+            if(forecast.weatherSelected()){
                 if(!hub.weather.loading)actions.onWeatherRefresh();
             }else chooseCard();
         }});
@@ -151,6 +150,7 @@ public final class HomeScreen extends FrameLayout {
     }
     public int pageIndex(){return page;}
     public boolean seeking(){return music.dragging();}
+    public boolean draggingApps(){return strip.dragging();}
     public boolean touchingPlayer(){return music.tracking();}
     public void setPage(int index,boolean animate){
         if(index<0||index>2)index=0;
@@ -237,7 +237,7 @@ public final class HomeScreen extends FrameLayout {
         store.edit().putBoolean(key,!store.getBoolean(key,def)).apply();sync();
     }
     private void chooseCard(){
-        final boolean selected=store.getBoolean("weatherCard",false);
+        final boolean selected=forecast.weatherSelected();
         menu.show("卡片内容",new String[]{"日历","天气","天气城市"},1,selected?1:0,new HomeMenu.Icons(){
             public android.graphics.drawable.Drawable get(int i){
                 String calendar="M6 5H18C20 5 21 6 21 8V18C21 20 20 21 18 21H6C4 21 3 20 3 18V8C3 6 4 5 6 5Z M8 3V7 M16 3V7 M3 10H21 M8 15H9 M14 15H15";
@@ -247,11 +247,10 @@ public final class HomeScreen extends FrameLayout {
             public void select(int i){
                 if(i==2){cities();return;}
                 boolean weather=i==1;
-                store.edit().putBoolean("weatherCard",weather).apply();
                 forecast.selectWeather(weather);
                 if(!weather)return;
                 if(!hub.weather.online){
-                    android.widget.Toast.makeText(getContext(),"当前离线，联网后显示天气",0).show();
+                    android.widget.Toast.makeText(getContext(),"当前离线，天气可用时会在日历上提示",0).show();
                 }else if(!hub.weather.usable()){
                     android.widget.Toast.makeText(getContext(),"正在获取天气…",0).show();
                     if(!hub.weather.loading)actions.onWeatherRefresh();
