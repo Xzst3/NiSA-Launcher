@@ -33,6 +33,7 @@ import io.github.ybshayu.ns.ui.WallpaperView;
 import io.github.ybshayu.ns.ui.home.DockBar;
 import io.github.ybshayu.ns.ui.home.StatusBar;
 import io.github.ybshayu.ns.ui.home.HomeScreen;
+import io.github.ybshayu.ns.ui.home.LauncherStage;
 import io.github.ybshayu.ns.ui.page.AppsPage;
 import io.github.ybshayu.ns.ui.page.Page;
 import io.github.ybshayu.ns.ui.page.ScenarioPage;
@@ -64,7 +65,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     private AppRepo appRepo;
 
     private ScalingRoot scalingRoot;
-    private FrameLayout stage;
+    private LauncherStage stage;
     private WallpaperView wallpaper;
     private DynamicWallpaperView dynamicWallpaper;
     private boolean wallpaperResumed;
@@ -533,6 +534,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     @Override
     protected void onPause() {
         super.onPause();
+        if (stage != null) stage.clearTransfer();
         if (trafficReplay != null) trafficReplay.pause();
         wallpaperResumed = false;
         home.running(false);
@@ -561,7 +563,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         scalingRoot = new ScalingRoot(this);
         setContentView(scalingRoot);
 
-        stage = new FrameLayout(this);
+        stage = new LauncherStage(this);
         scalingRoot.addView(stage, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -599,6 +601,9 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         statusBar = new StatusBar(this);
         home = new HomeScreen(this, appRepo, prefs, statusBar);
         // 恢复上次选的布局（卡片式 / 信息页）
+        stage.bind(home, new Runnable() {
+            public void run() { showPage(-1); }
+        });
         home.setPage(prefs.getHomePage(), false);
         home.setListener(new HomeScreen.Listener() {
             public void onToggleDayNight() {
@@ -825,6 +830,8 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         pages[PAGE_SETTINGS] = stp;
 
         ap.setListener(new AppsPage.Listener() {
+            public void onDrawerDrag(String pkg) { stage.drawerDrag(pkg); }
+
             public void onApp(String pkg, String label) {
                 launchPkg(pkg, label);
             }
@@ -1566,6 +1573,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         if (ev.getAction() == KeyEvent.ACTION_DOWN) {
             switch (ev.getKeyCode()) {
                 case KeyEvent.KEYCODE_BACK:
+                    if (current < 0 && stage != null && stage.clearTransfer()) return true;
                     if (home != null && home.dismissMenu()) return true;
                     if (quickPanel!=null && quickPanel.isShowing()){quickPanel.dismiss();return true;}
                     if (current==PAGE_APPS && ((AppsPage)pages[current]).closeTop()) return true;
@@ -1628,6 +1636,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
 
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        if (stage != null && stage.transferring()) return super.dispatchTouchEvent(ev);
         if (home != null && (home.hasMenu() || home.draggingApps())) return super.dispatchTouchEvent(ev);
         if (current==PAGE_APPS && ((AppsPage)pages[current]).hasOverlay()) return super.dispatchTouchEvent(ev);
         if (current==PAGE_SETTINGS && ((SettingsPage)pages[current]).hasOverlay()) return super.dispatchTouchEvent(ev);

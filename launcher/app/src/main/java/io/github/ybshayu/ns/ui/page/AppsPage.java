@@ -47,6 +47,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
     public interface Listener {
         void onApp(String pkg, String label);
         void onFavChanged();
+        void onDrawerDrag(String pkg);
     }
 
     private static final int WHITE = 0xfff8faff;
@@ -355,6 +356,10 @@ public class AppsPage extends Page implements AppRepo.Listener {
     private final class DrawerGrid extends GridView {
         private int cols=6,cellHeight=168,iconSize=84;
         private final AppDrag drag=new AppDrag(this,0){
+            protected void started(int position){
+                if(listener!=null&&position<visible.size())listener.onDrawerDrag(visible.get(position).pkg);
+            }
+            protected void stopped(){if(listener!=null)listener.onDrawerDrag(null);}
             protected void drop(int from,int to){
                 ArrayList<String> order=new ArrayList<String>(ordered().keySet());
                 ArrayList<String> subset=new ArrayList<String>();

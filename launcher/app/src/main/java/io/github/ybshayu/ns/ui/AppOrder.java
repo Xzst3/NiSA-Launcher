@@ -27,7 +27,33 @@ public final class AppOrder {
         return true;
     }
 
-    static int preview(int index,int from,int to){
+    /** The old slot, a gap in the direction of travel, or the last visible shortcut. */
+    public static int pinSource(List<String> order,int slots,int target,String pkg,String empty,
+                                java.util.Set<String> installed){
+        if(slots>order.size()||target<1||target>=slots||pkg==null||empty.equals(pkg))return -1;
+        int old=order.indexOf(pkg);
+        if(old==0)return -1;
+        if(old>0&&old<slots)return old;
+        // Prefer shifting right/down. If only an earlier gap exists, keep all visible apps.
+        for(int i=target;i<slots;i++)if(vacant(order.get(i),empty,installed))return i;
+        for(int i=target-1;i>0;i--)if(vacant(order.get(i),empty,installed))return i;
+        return slots-1;
+    }
+    private static boolean vacant(String id,String empty,java.util.Set<String> installed){
+        return empty.equals(id)||(installed!=null&&!installed.contains(id));
+    }
+    public static boolean pin(List<String> order,int slots,int target,String pkg,String empty,
+                              java.util.Set<String> installed){
+        int source=pinSource(order,slots,target,pkg,empty,installed);
+        if(source<1||pkg.equals(order.get(target)))return false;
+        int old=order.indexOf(pkg);
+        if(old>=slots)order.set(old,empty);
+        move(order,source,target);
+        order.set(target,pkg);
+        return true;
+    }
+
+    public static int preview(int index,int from,int to){
         if(to<0)return index;
         if(index==from)return to;
         if(index>from&&index<=to)return index-1;

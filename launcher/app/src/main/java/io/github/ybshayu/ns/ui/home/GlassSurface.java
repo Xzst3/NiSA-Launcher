@@ -16,14 +16,18 @@ final class GlassSurface extends Drawable {
     private int x,y,w,h,top,bottom;
     private float corner;
 
-    GlassSurface(GlassLayer layer){this.layer=layer;}
+    private final boolean controls;
+    GlassSurface(GlassLayer layer){this(layer,false);}
+    GlassSurface(GlassLayer layer,boolean controls){this.layer=layer;this.controls=controls;}
 
-    // Popup backgrounds share the same screen-space frost as the dashboard.
+    // Reuse the dashboard blur and its opacity setting for all control center sheets.
     @Override public void draw(Canvas canvas){
         Rect bounds=getBounds();
         View v=getCallback() instanceof View ? (View)getCallback() : null;
         int left=v==null?0:v.getLeft(), up=v==null?0:v.getTop();
-        prepare(left,up,bounds.width(),bounds.height(),28,0xa7213148,0xd0081428);
+        boolean day=controls&&layer.light();
+        int a=day?0xc9f2f8ff:0xa7213148,z=day?0xd7dbe9fb:0xd0081428;
+        prepare(left,up,bounds.width(),bounds.height(),28,controls?layer.tint(a):a,controls?layer.tint(z):z);
         if(tile!=null)canvas.drawBitmap(tile,null,bounds,image);
     }
     @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}

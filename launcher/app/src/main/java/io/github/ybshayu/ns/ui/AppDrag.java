@@ -31,6 +31,8 @@ public abstract class AppDrag {
 
     protected abstract void drop(int from,int to);
     protected abstract void menu(int position);
+    protected void started(int position){}
+    protected void stopped(){}
 
     private int first(){return grid==null?0:grid.getFirstVisiblePosition();}
     public boolean active(){return source>=0;}
@@ -53,6 +55,7 @@ public abstract class AppDrag {
         source=target=position;
         moved=false;
         offsetX=v.getLeft()-downX;offsetY=v.getTop()-downY;
+        started(source);
         host.requestDisallowInterceptTouchEvent(true);
         host.invalidate();
     }
@@ -99,6 +102,7 @@ public abstract class AppDrag {
         tracking=false;
         if(!active())return;
         source=target=-1;
+        stopped();
         shadow=null;
         host.removeCallbacks(scroll);
         autoScrolling=false;

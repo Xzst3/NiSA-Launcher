@@ -14,10 +14,11 @@ final class GlassLayer extends View {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final GlassSurface car=new GlassSurface(this), audio=new GlassSurface(this),
             weather=new GlassSurface(this), dock=new GlassSurface(this);
+    final GlassSurface controls=new GlassSurface(this,true);
     Shader frost(){return frost;}
+    boolean light(){return light;}
     private Bitmap image, custom;
     private final CoverPhoto cover;
-    private final StatusBar status;
     private Shader frost;
     private android.widget.ImageView drawer;
     // Keep older percentage preferences compatible with the four fixed stops.
@@ -51,9 +52,7 @@ final class GlassLayer extends View {
     private int revision;
     private String cacheKey;
 
-    GlassLayer(Context c, CockpitLayout layout, CoverPhoto cover, StatusBar status) {
-        super(c);this.layout=layout;this.cover=cover;this.status=status;
-    }
+    GlassLayer(Context c, CockpitLayout layout, CoverPhoto cover) { super(c); this.layout=layout;this.cover=cover; }
 
     void set(int page, boolean light, boolean bar, String name, Bitmap custom, View underlay, int revision){
         this.page=page;this.light=light;this.bar=bar;this.name=name;
@@ -67,7 +66,8 @@ final class GlassLayer extends View {
         final int w=getWidth(),h=getHeight();
         if(w==0||h==0||name==null)return;
         final int radius=2+Math.round(strength/10f);
-        final String key=radius+":"+name+":"+w+"x"+h+":"+revision+":"+System.identityHashCode(custom);
+        final String wallpaperKey=name+":"+w+"x"+h+":"+revision+":"+System.identityHashCode(custom);
+        final String key=radius+":"+wallpaperKey;
         if(key.equals(cacheKey))return;
         cacheKey=key;
         final int token=++generation;
@@ -81,7 +81,7 @@ final class GlassLayer extends View {
         final Bitmap input=custom!=null?custom:requested.equals(loaded)?image:null;
         if(!requested.equals(loaded)||requested.isEmpty()){
             image=null;cover.show(null);
-            if(!requested.equals(loaded)){frost=null;status.setFrost(null);}
+            if(!requested.equals(loaded)){frost=null;controls.invalidateSelf();}
         }
         final Context context=getContext().getApplicationContext();
         WORK.execute(new Runnable(){public void run(){
@@ -106,11 +106,6 @@ final class GlassLayer extends View {
                 final Bitmap wall=decoded;
                 final Bitmap blurred=snapshot==null?Bitmap.createBitmap(320,smallH,Bitmap.Config.ARGB_8888):snapshot;
                 if(snapshot==null)CockpitArt.crop(new Canvas(blurred),wall,320,smallH,new Paint(Paint.FILTER_BITMAP_FLAG));
-                // Fixed blur for the 60-unit bar. Include the three box-pass margins.
-                final int stripRadius=7;
-                int rows=Math.min(smallH,(int)Math.ceil(60f*smallH/h)+3*stripRadius+1);
-                final Bitmap top=Bitmap.createBitmap(blurred,0,0,320,rows);
-                blur(top,stripRadius);
                 blur(blurred,radius);
                 post(new Runnable(){public void run(){
                     if(token!=generation)return;
@@ -118,8 +113,7 @@ final class GlassLayer extends View {
                     Matrix m=new Matrix();m.setScale(w/320f,h/(float)smallH);
                     frost=new BitmapShader(blurred,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
                     frost.setLocalMatrix(m);
-                    Shader strip=new BitmapShader(top,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
-                    strip.setLocalMatrix(m);status.setFrost(strip);
+                    controls.invalidateSelf();
                     if(drawer!=null)drawer.setImageBitmap(blurred);
                     invalidate();
                 }});
@@ -156,7 +150,8 @@ final class GlassLayer extends View {
             p.setShader(new LinearGradient(0,0,0,h,0x0007162d,0x4d020914,Shader.TileMode.CLAMP));
             c.drawRect(0,0,w,h,p);
         }else{
-            status.drawStrip(c,w,layout.status);
+            p.setShader(new LinearGradient(0,0,0,125,0x75051023,0x00051023,Shader.TileMode.CLAMP));
+            c.drawRect(0,0,w,125,p);
             panel(c,car,layout.car,25);panel(c,audio,layout.audio,25);panel(c,weather,layout.weather,25);
         }
         if(page!=2||bar)panel(c,dock,layout.dock,page==1?25:21);
@@ -167,15 +162,15 @@ final class GlassLayer extends View {
         }
         p.setShader(null);
     }
+    int tint(int color){
+        int alpha=(color>>>24)+Math.round((strength-50)*.80f);
+        return (color&0xffffff)|(Math.max(0,Math.min(250,alpha))<<24);
+    }
     private void panel(Canvas c,GlassSurface surface,CockpitLayout.Box b,float radius){
-        int a=light?0xc9ffffff:page==2?0x44475b77:0x6132578b;
-        int z=light?0xbce1ebfb:page==2?0x86121c32:0xba061428;
+        int a=light?0xc9ffffff:0x6132578b;
+        int z=light?0xbce1ebfb:0xba061428;
         if(frost==null){a|=0xff000000;z|=0xff000000;}
-        else {
-            int shift=Math.round((strength-50)*.80f);
-            a=(a&0xffffff)|(Math.min(250,(a>>>24)+shift)<<24);
-            z=(z&0xffffff)|(Math.min(250,(z>>>24)+shift)<<24);
-        }
+        else {a=tint(a);z=tint(z);}
         surface.panel(c,b,radius,a,z);
     }
 }

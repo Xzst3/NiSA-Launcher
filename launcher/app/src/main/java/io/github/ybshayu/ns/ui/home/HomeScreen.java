@@ -41,14 +41,15 @@ public final class HomeScreen extends FrameLayout {
     private final StatusBar.Indicators indicators;
     private final Runnable hideBar=new Runnable(){
         public void run(){
-            if(page==2&&bar&&running&&!hasMenu()&&!music.tracking()){bar=false;sync();}
+            if(page==2&&bar&&running&&!pinning&&!hasMenu()&&!music.tracking()){bar=false;sync();}
         }
     };
     private final DriveView drive;
     private final NowPlaying music;
     private final SpectrumView spectrum;
     private final ForecastView forecast;
-    private final AppStrip strip;
+    final AppStrip strip;
+    private boolean pinning;
     private final Header header;
     private final StatusBar inner;
     private final Prefs prefs;
@@ -65,7 +66,7 @@ public final class HomeScreen extends FrameLayout {
         store=c.getSharedPreferences("cockpit",Context.MODE_PRIVATE);
         hub=DataHub.get(c);art=new CockpitArt(c);
         photo=new CoverPhoto(c);addView(photo);
-        glass=new GlassLayer(c,layout,photo,inner);addView(glass);
+        glass=new GlassLayer(c,layout,photo);addView(glass);
         drive=new DriveView(c,art,hub);addView(drive);
         forecast=new ForecastView(c,art,hub,store);addView(forecast);
         music=new NowPlaying(c,art,hub,this);addView(music);
@@ -120,15 +121,44 @@ public final class HomeScreen extends FrameLayout {
         stage.addView(sheet,new FrameLayout.LayoutParams(-1,-1));
         glass.attachDrawer(apps);
     }
+    boolean light(){return art.light;}
+    GlassSurface controlGlass(){return glass.controls;}
     public android.graphics.drawable.Drawable windowGlass(){return new GlassSurface(glass);}
     int dockSlots(){return strip.slots();}
     void dockSlots(int n){strip.slots(n);}
     public void controls(){if(!hasMenu())sheet.show(ControlSheet.CONNECTIONS);}
     void applyAppearance(){sync();}
-    void frost(int value){glass.strength(value);}
+    // Migrate the current dashboard first, falling back to the other saved pages.
+    private String legacyKey(String base){
+        int active=page==2?0:page;
+        if(store.contains(base+active))return base+active;
+        if(store.contains(base+(1-active)))return base+(1-active);
+        return base+2;
+    }
+    private void migrateAppearance(){
+        if(store.contains("sharedLight")&&store.contains("sharedFrost"))return;
+        SharedPreferences.Editor edit=store.edit();
+        if(!store.contains("sharedLight"))edit.putBoolean("sharedLight",store.getBoolean(legacyKey("light."),page==0));
+        if(!store.contains("sharedFrost"))edit.putInt("sharedFrost",store.getInt(legacyKey("frost."),50));
+        edit.apply();
+    }
+    void setLight(boolean value){
+        store.edit().putBoolean("sharedLight",value).apply();
+        sync();
+    }
+    int frost(){return store.getInt("sharedFrost",50);}
+    void frost(int value){
+        store.edit().putInt("sharedFrost",value).apply();
+        glass.strength(value);
+    }
+    void pinning(boolean active){
+        pinning=active;
+        if(active&&page==2&&!bar){bar=true;sync();}
+        touchCover();
+    }
     void touchCover(){
         removeCallbacks(hideBar);
-        if(page==2&&bar&&running&&store.getBoolean("autoHide",true)&&!hasMenu())
+        if(page==2&&bar&&running&&!pinning&&store.getBoolean("autoHide",true)&&!hasMenu())
             postDelayed(hideBar,18000);
     }
     @Override protected void onDetachedFromWindow(){
@@ -171,8 +201,9 @@ public final class HomeScreen extends FrameLayout {
     private void sync(){
         if(page<0)return;
         boolean cover=page==2;
-        boolean day=store.getBoolean("light."+page,page==0);
-        art.theme(day);indicators.theme(day);inner.theme(day);
+        migrateAppearance();
+        boolean day=store.getBoolean("sharedLight",true);
+        art.theme(day);
         boolean shown=!cover||bar;
         String source="";
         if(cover){
@@ -182,7 +213,7 @@ public final class HomeScreen extends FrameLayout {
                 source=BuiltinWallpaper.LOL.file;
         }
         indicators.setVisibility(cover?GONE:VISIBLE);
-        glass.strength(store.getInt("frost."+page,50));
+        glass.strength(frost());
         glass.set(page,day,bar,source,cover?null:custom,cover?null:wallpaper,cover?0:revision);
         drive.setVisibility(cover?GONE:VISIBLE);
         drive.configure(page==1,store.getBoolean("metrics",true));running(running);
@@ -276,7 +307,10 @@ public final class HomeScreen extends FrameLayout {
         });
     }
     public void modes(){sheet.show(ControlSheet.MODES);}
-    void options(){sheet.show(ControlSheet.APPEARANCE);}
+    void options(){
+        if(page==2&&!bar){bar=true;sync();}
+        sheet.show(ControlSheet.APPEARANCE);
+    }
     void wallpaperMenu(){
         if(page!=2){actions.onOpenWallpaper();return;}
         final ArrayList<String> images=prefs.getWallpaperList();
@@ -319,10 +353,10 @@ public final class HomeScreen extends FrameLayout {
                 if(w.usable())art.type(c,w.city+"    ·    "+w.text+"    "+w.temp+"°",x+8,y+114,23,Color.WHITE,false,460);
                 art.text.clearShadowLayer();
             }else{
-                art.number(c,clock,28,28,23,art.ink,false);
-                p.setColor(art.light?0x48132440:0x55ffffff);p.setStrokeWidth(1);
+                art.number(c,clock,28,28,23,Color.WHITE,false);
+                p.setColor(0x77ffffff);p.setStrokeWidth(1);
                 c.drawLine(112,11,112,45,p);
-                art.type(c,date,128,28,20,art.sub,false,375);
+                art.type(c,date,128,28,20,Color.WHITE,false,375);
             }
         }
     }

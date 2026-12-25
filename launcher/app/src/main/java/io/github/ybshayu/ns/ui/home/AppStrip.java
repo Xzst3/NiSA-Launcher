@@ -44,6 +44,7 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
     private static final String[] MUSIC={"com.netease.cloudmusic","com.tencent.qqmusic","cn.kuwo.kwmusiccar",
             "com.kugou.android",MusicTarget.POWERAMP,MusicTarget.BLUETOOTH,MusicTarget.USB,MusicTarget.RADIO};
     private int page,ink;
+    private int pinFrom=-1,pinTo=-1;
     private final AppDrag drag=new AppDrag(this,1){
         protected void drop(int from,int to){
             if(to<slots()&&AppOrder.move(order,from,to))save();
@@ -55,6 +56,17 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         return drag.handle(e)||super.dispatchTouchEvent(e);
     }
     @Override protected boolean drawChild(Canvas c,View child,long time){
+        if(pinFrom>0&&pinTo>0){
+            int index=indexOfChild(child);
+            if(index==pinFrom)return false;
+            int dest=AppOrder.preview(index,pinFrom,pinTo);
+            if(dest!=index){
+                View next=getChildAt(dest);
+                if(next==null)return false;
+                c.save();c.translate(next.getLeft()-child.getLeft(),next.getTop()-child.getTop());
+                try{return super.drawChild(c,child,time);}finally{c.restore();}
+            }
+        }
         if(!drag.active())return super.drawChild(c,child,time);
         c.save();
         try{return drag.position(c,child)&&super.drawChild(c,child,time);}
@@ -139,7 +151,32 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         if(target!=null)open(target);
         else choosePlayer();
     }
-    private Drawable appIcon(String id){
+    int slotAt(float x,float y,android.graphics.RectF bounds){
+        if(!isShown()||x<getLeft()||x>=getRight()||y<getTop()||y>=getBottom())return -1;
+        for(int i=1;i<getChildCount();i++){
+            View v=getChildAt(i);
+            bounds.set(getLeft()+v.getLeft(),getTop()+v.getTop(),getLeft()+v.getRight(),getTop()+v.getBottom());
+            if(bounds.contains(x,y))return i;
+        }
+        return -1;
+    }
+    void previewPin(String pkg,int slot){
+        int source=AppOrder.pinSource(order,slots(),slot,pkg,EMPTY,installed.keySet());
+        if(pinFrom==source&&pinTo==slot)return;
+        pinFrom=source;pinTo=slot;
+        invalidate();
+    }
+    String dropHint(int slot){
+        if(slot>0)return null;
+        for(int i=1;i<slots();i++){
+            if(!installed.containsKey(order.get(i)))return page==1?"拖到左侧常用栏":"拖到底部常用栏";
+        }
+        return null;
+    }
+    void pin(String pkg,int slot){
+        if(installed.containsKey(pkg)&&AppOrder.pin(order,slots(),slot,pkg,EMPTY,installed.keySet()))save();
+    }
+    Drawable appIcon(String id){
         AppRepo.Entry item=installed.get(id);
         if(item==null)return null;
         Drawable d=repo.iconOf(item);
@@ -206,7 +243,7 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         else host.actions.onOpenApp(k,name(k));
     }
     private void rebuild(){
-        drag.cancel();removeAllViews();
+        drag.cancel();pinFrom=pinTo=-1;removeAllViews();
         for(int i=0;i<slots();i++){
             final int slot=i;final String key=order.get(i);
             LinearLayout button=new LinearLayout(getContext());
