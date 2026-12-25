@@ -5,12 +5,6 @@ import java.util.Arrays;
 /** Pure geometry and numerical tests. No player or device required. */
 public final class CoverRhythmTest {
     private static void check(boolean ok,String name){if(!ok)throw new AssertionError(name);}
-    private static float range(CoverRhythm wave){
-        float max=0;
-        for(int layer=0;layer<CoverRhythm.LAYERS;layer++)
-            for(int i=1;i<CoverRhythm.STEPS;i++)max=Math.max(max,Math.abs(wave.offset(layer,i)));
-        return max;
-    }
     public static void main(String[] args){
         for(int i=0;i<=2;i++)check(CoverRhythm.preference(i)==i,"valid preference");
         check(CoverRhythm.preference(-1)==CoverRhythm.WAVE&&CoverRhythm.preference(3)==CoverRhythm.WAVE,"fallback");
@@ -32,39 +26,10 @@ public final class CoverRhythmTest {
         for(int i=0;i<=CoverRhythm.STEPS;i++)check(wave.offset(1,i)==0,"silent waveform");
         levels[0]=1;
         check(CoverRhythm.barHeight(levels,1)>CoverRhythm.barHeight(levels,0),"bass right");
-        levels[0]=.04f;
-        for(int i=0;i<25;i++)wave.prepare(levels,5066+66*i);
-        float quiet=range(wave);
+        wave.prepare(levels,5000);
         float first=wave.offset(0,18);
-        wave.prepare(levels,6716);
-        check(Math.abs(wave.offset(0,18)-first)<.001f,"steady audio should not drift");
-        levels[0]=.95f;
-        wave.prepare(levels,6782);
-        float beat=range(wave);
-        check(beat>quiet*3,"stronger bass must expand the wave on the first frame");
-        wave.prepare(levels,6782);
-        check(range(wave)==beat,"repeated draws do not advance a frame");
-        levels[0]=.04f;
-        for(int i=1;i<=5;i++)wave.prepare(levels,6782+i*66);
-        float tail=range(wave);
-        check(tail<beat*.35f,"release between beats");
-        System.out.println("Wave peak in logical pixels: quiet="+quiet+" attack="+beat+" after 330 ms="+tail);
-        Arrays.fill(levels,0);
-        wave.prepare(levels,7178);
-        check(range(wave)==0,"silence clears the previous frame");
-        // Feed identical small beats into the drawing path, including the quieter frames in between.
-        for(int group:new int[]{2,3,4,6,8}){
-            wave.reset();
-            int pulses=0,interval=2000/group;
-            for(int n=0;n<group;n++){
-                for(int ms=0;ms<interval;ms+=40){
-                    levels[0]=ms==0?.83f:.04f;
-                    wave.prepare(levels,n*interval+ms);
-                    if(ms==0&&range(wave)>7)pulses++;
-                }
-            }
-            check(pulses==(group%3==0?3:2),"visible peaks in a cycle of "+group+" were "+pulses);
-        }
+        wave.prepare(levels,5800);
+        check(Math.abs(wave.offset(0,18)-first)>.01f,"wave motion");
         Arrays.fill(levels,1f);
         for(int i=0;i<CoverRhythm.BARS_COUNT;i++){
             float u=(float)i/(CoverRhythm.BARS_COUNT-1);

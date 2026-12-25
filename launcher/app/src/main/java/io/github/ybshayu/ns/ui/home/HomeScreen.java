@@ -68,6 +68,7 @@ public final class HomeScreen extends FrameLayout {
         store=c.getSharedPreferences("cockpit",Context.MODE_PRIVATE);
         coverRhythm=CoverRhythm.preference(store.getInt("coverRhythm",CoverRhythm.WAVE));
         hub=DataHub.get(c);art=new CockpitArt(c);
+        inner.clockFace(art.bold);
         photo=new CoverPhoto(c);addView(photo);
         glass=new GlassLayer(c,layout,photo);addView(glass);
         drive=new DriveView(c,art,hub);addView(drive);
@@ -245,9 +246,9 @@ public final class HomeScreen extends FrameLayout {
         indicators.refresh();inner.refresh();sheet.refresh();
     }
     public void updateClock(String time,String date,String week){
-        inner.setClock(time,date+" "+week);
         if(!time.equals(header.clock)||!(date+"   "+week).equals(header.date)){
-            header.clock=time;header.date=date+"   "+week;header.refresh();
+            header.clock=time;header.date=date+"   "+week;
+            inner.setClock(time,header.date);header.refresh();
         }
     }
     private static int exact(int v){return MeasureSpec.makeMeasureSpec(Math.max(0,v),MeasureSpec.EXACTLY);}
@@ -352,7 +353,6 @@ public final class HomeScreen extends FrameLayout {
     private final class Header extends View {
         String clock="",date="",fullDate="";
         private boolean right;
-        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
         Header(Context c){
             super(c);setContentDescription("桌面显示选项");
         }
@@ -373,10 +373,7 @@ public final class HomeScreen extends FrameLayout {
                 if(w.usable())art.type(c,w.city+"    ·    "+w.text+"    "+w.temp+"°",x+8,y+114,23,Color.WHITE,false,460);
                 art.text.clearShadowLayer();
             }else{
-                art.number(c,clock,28,28,23,Color.WHITE,false);
-                p.setColor(0x77ffffff);p.setStrokeWidth(1);
-                c.drawLine(112,11,112,45,p);
-                art.type(c,date,128,28,20,Color.WHITE,false,375);
+                inner.drawHomeClock(c);
             }
         }
     }

@@ -21,7 +21,6 @@ final class SpectrumView extends View {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF bar=new RectF();
     private final float[] heights=new float[SpectrumBands.COUNT];
-    private final float[] magnitudes=new float[SpectrumBands.COUNT];
     private final float[] frame=new float[SpectrumBands.COUNT];
     private final CoverRhythm rhythm=new CoverRhythm();
     private final Paint wave=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -32,7 +31,7 @@ final class SpectrumView extends View {
     private String lastTitle="";
     private DataHub.Music lastSource;
     private long switchUntil;
-    private volatile int mode=CoverRhythm.CARD;
+    private int mode=CoverRhythm.CARD;
     private boolean requested,attached,signal;
     private long lastFrame;
     private Handler worker;
@@ -51,7 +50,7 @@ final class SpectrumView extends View {
         if(mode!=style||!visible){
             mode=style;clearTail();invalidate();
         }else if(lastSource!=null&&(lastSource!=source||!lastTitle.equals(source.title==null?"":source.title))){
-            // Even a gapless track change briefly settles before the next downbeat.
+            // Even a gapless track change briefly settles before resuming.
             switchUntil=SystemClock.uptimeMillis()+260;
             invalidate();
         }
@@ -61,7 +60,7 @@ final class SpectrumView extends View {
     }
     private void clearTail(){
         removeCallbacks(fade);
-        hold.reset();rhythm.reset();switchUntil=0;
+        hold.reset();switchUntil=0;
     }
     @Override protected void onAttachedToWindow(){
         super.onAttachedToWindow();attached=true;sync();
@@ -131,18 +130,15 @@ final class SpectrumView extends View {
                 boolean valid=bands.update(fft);
                 publish(valid);
                 quiet=valid?0:quiet+1;
-                // Sample the short subdivisions on the wave only. Back off on silence.
-                if(current==this)queue.postDelayed(this,quiet>12?250:mode==CoverRhythm.WAVE?40:66);
+                // Original 15 Hz cadence, with fewer probes on a silent path.
+                if(current==this)queue.postDelayed(this,quiet>12?250:66);
             }catch(RuntimeException error){unavailable();}
             catch(LinkageError error){unavailable();}
         }
         private void publish(boolean valid){
             synchronized(heights){
                 if(current!=this||(!signal&&!valid))return;
-                if(valid){
-                    System.arraycopy(bands.levels,0,heights,0,heights.length);
-                    System.arraycopy(bands.magnitudes,0,magnitudes,0,magnitudes.length);
-                }
+                if(valid)System.arraycopy(bands.levels,0,heights,0,heights.length);
                 signal=valid;lastFrame=SystemClock.uptimeMillis();
             }
             postInvalidateOnAnimation();
@@ -166,12 +162,11 @@ final class SpectrumView extends View {
         synchronized(heights){
             time=lastFrame;
             live=current!=null&&signal&&now-time<=520&&now>=switchUntil;
-            if(live)System.arraycopy(mode==CoverRhythm.WAVE?magnitudes:heights,0,frame,0,frame.length);
+            if(live)System.arraycopy(heights,0,frame,0,frame.length);
         }
         float scale=1,alpha=1;
         if(live){
             if(hold.waiting())removeCallbacks(fade);
-            if(switchUntil!=0)rhythm.reset();
             switchUntil=0;
             hold.live();
             if(mode==CoverRhythm.WAVE)rhythm.prepare(frame,time);
