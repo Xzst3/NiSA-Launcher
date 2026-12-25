@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import io.github.ybshayu.ns.data.AppRepo;
+import io.github.ybshayu.ns.data.MusicTarget;
 import io.github.ybshayu.ns.data.Prefs;
 
 /** Five or six stable slots, with the drawer pinned first on each desktop. */
@@ -38,7 +39,7 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
     private final Map<String,AppRepo.Entry> installed=new LinkedHashMap<String,AppRepo.Entry>();
     private final ArrayList<String> order=new ArrayList<String>();
     private static final String[] MUSIC={"com.netease.cloudmusic","com.tencent.qqmusic","cn.kuwo.kwmusiccar",
-            "com.kugou.android","com.maxmpz.audioplayer","com.hsae.d531mc.bluetooth.music","com.hsae.d531mc.usbmedia","com.hsae.d531mc.radio"};
+            "com.kugou.android",MusicTarget.POWERAMP,MusicTarget.BLUETOOTH,MusicTarget.USB,MusicTarget.RADIO};
     private int page,ink;
     private final Paint divider=new Paint(Paint.ANTI_ALIAS_FLAG);
     @Override protected void dispatchDraw(Canvas canvas){
@@ -112,15 +113,74 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         if(id.equals("com.android.settings"))return "系统设置";
         AppRepo.Entry e=installed.get(id);return e==null||e.label==null||id.equals(e.label)?"未命名应用":e.label;
     }
+    private String fixedPlayer(){return store.getString(MusicTarget.FIXED,"");}
     void openMusic(){
-        if(io.github.ybshayu.ns.data.DataHub.get(getContext()).powerampSelected()
-                && installed.containsKey("com.maxmpz.audioplayer")){
-            open("com.maxmpz.audioplayer");return;
+        String last=store.getString(MusicTarget.LAST,"");
+        String target=MusicTarget.resolve(fixedPlayer(),last,installed.keySet());
+        if(target!=null)open(target);
+        else choosePlayer();
+    }
+    private Drawable appIcon(String id){
+        AppRepo.Entry item=installed.get(id);
+        if(item==null)return null;
+        Drawable d=repo.iconOf(item);
+        if(d==null||d.getConstantState()==null)return d;
+        Drawable icon=d.getConstantState().newDrawable(getResources()).mutate();
+        icon.setFilterBitmap(true);
+        return icon;
+    }
+    private void addPlayer(ArrayList<String> players,String id){
+        if(installed.containsKey(id)&&!players.contains(id))players.add(id);
+    }
+    private void pinAndOpen(String id){
+        if(!installed.containsKey(id)){choosePlayer();return;}
+        store.edit().putString(MusicTarget.FIXED,id).apply();
+        open(id);
+    }
+    void choosePlayer(){
+        final ArrayList<String> players=new ArrayList<String>();
+        addPlayer(players,MusicTarget.BLUETOOTH);
+        addPlayer(players,fixedPlayer());
+        addPlayer(players,store.getString(MusicTarget.LAST,""));
+        for(String id:MUSIC)addPlayer(players,id);
+        // OEMs ship their Bluetooth and USB players under different package names.
+        for(AppRepo.Entry item:installed.values()){
+            String label=name(item.pkg).toLowerCase(java.util.Locale.ROOT);
+            if(label.matches(".*(蓝牙|音乐|音频|播放器|收音机|电台|播客|music|bluetooth|audio|player|radio|spotify).*"))
+                addPlayer(players,item.pkg);
         }
-        for(int i=1;i<slots();i++)for(String pkg:MUSIC)
-            if(order.get(i).equals(pkg)&&installed.containsKey(pkg)){open(pkg);return;}
-        for(String pkg:MUSIC)if(installed.containsKey(pkg)){open(pkg);return;}
-        host.actions.onOpenApps();
+        final String[] names=new String[players.size()+2];
+        names[0]="跟随上次播放";
+        for(int i=0;i<players.size();i++)names[i+1]=name(players.get(i));
+        names[names.length-1]="其他应用";
+        String fixed=fixedPlayer();
+        int selected=fixed.isEmpty()?0:players.contains(fixed)?1+players.indexOf(fixed):-1;
+        host.menu.show("音乐卡片打开方式",names,names.length<=3?1:2,selected,new HomeMenu.Icons(){
+            public Drawable get(int i){
+                if(i==0)return new CockpitArt.Glyph("M3 4V10H9 M3 10A9 9 0 1 1 5 18 M12 7V12L16 14",0xffeaf5ff,false);
+                if(i==names.length-1)return new CockpitArt.Glyph(IconPaths.GRID,0xffeaf5ff,false);
+                return appIcon(players.get(i-1));
+            }
+        },new HomeMenu.Pick(){
+            public void select(int i){
+                if(i==0){
+                    store.edit().remove(MusicTarget.FIXED).apply();
+                    android.widget.Toast.makeText(getContext(),"已跟随上次播放的播放器",0).show();
+                }else if(i==names.length-1)chooseOtherPlayer();
+                else pinAndOpen(players.get(i-1));
+            }
+        });
+    }
+    private void chooseOtherPlayer(){
+        final ArrayList<String> apps=new ArrayList<String>(installed.keySet());
+        if(apps.isEmpty()){host.actions.onOpenApps();return;}
+        String[] names=new String[apps.size()];
+        for(int i=0;i<apps.size();i++)names[i]=name(apps.get(i));
+        host.menu.show("固定打开的应用",names,2,apps.indexOf(fixedPlayer()),new HomeMenu.Icons(){
+            public Drawable get(int i){return appIcon(apps.get(i));}
+        },new HomeMenu.Pick(){
+            public void select(int i){pinAndOpen(apps.get(i));}
+        });
     }
     private void open(String k){
         if(APPS.equals(k))host.actions.onOpenApps();
@@ -219,11 +279,7 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         }
         host.menu.show("选择快捷入口",names,2,-1,new HomeMenu.Icons(){
             public Drawable get(int i){
-                String id=all.get(i);
-                Drawable d=repo.iconOf(installed.get(id));
-                if(d==null||d.getConstantState()==null)return null;
-                Drawable icon=d.getConstantState().newDrawable(getResources()).mutate();
-                icon.setFilterBitmap(true);return icon;
+                return appIcon(all.get(i));
             }
         },new HomeMenu.Pick(){
             public void select(int i){

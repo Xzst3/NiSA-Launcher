@@ -41,11 +41,12 @@ public final class HomeScreen extends FrameLayout {
     private final StatusBar.Indicators indicators;
     private final Runnable hideBar=new Runnable(){
         public void run(){
-            if(page==2&&bar&&running&&!hasMenu()&&!music.dragging()){bar=false;sync();}
+            if(page==2&&bar&&running&&!hasMenu()&&!music.tracking()){bar=false;sync();}
         }
     };
     private final DriveView drive;
     private final NowPlaying music;
+    private final SpectrumView spectrum;
     private final ForecastView forecast;
     private final AppStrip strip;
     private final Header header;
@@ -64,10 +65,12 @@ public final class HomeScreen extends FrameLayout {
         store=c.getSharedPreferences("cockpit",Context.MODE_PRIVATE);
         hub=DataHub.get(c);art=new CockpitArt(c);
         photo=new CoverPhoto(c);addView(photo);
-        glass=new GlassLayer(c,layout,photo);addView(glass);
+        glass=new GlassLayer(c,layout,photo,inner);addView(glass);
         drive=new DriveView(c,art,hub);addView(drive);
         forecast=new ForecastView(c,art,hub);addView(forecast);
+        forecast.selectWeather(store.getBoolean("weatherCard",false));
         music=new NowPlaying(c,art,hub,this);addView(music);
+        spectrum=new SpectrumView(c,art,music);addView(spectrum);
         strip=new AppStrip(c,this,repo,prefs,store);addView(strip);
         header=new Header(c);addView(header);
         menu=new HomeMenu(c,this);addView(menu);
@@ -86,10 +89,12 @@ public final class HomeScreen extends FrameLayout {
             if(page==1)toggle("metrics",true);else setPage(1,true);
         }});
         forecast.setOnClickListener(new OnClickListener(){public void onClick(View v){
-            if(hub.weather.usable())actions.onWeatherRefresh();else cities();
+            if(store.getBoolean("weatherCard",false)){
+                if(!hub.weather.loading)actions.onWeatherRefresh();
+            }else chooseCard();
         }});
         forecast.setOnLongClickListener(new OnLongClickListener(){public boolean onLongClick(View v){
-            cities();return true;
+            chooseCard();return true;
         }});
     }
     public void setListener(final Listener l){
@@ -109,6 +114,7 @@ public final class HomeScreen extends FrameLayout {
     }
     public void refreshApps(){strip.onAppsChanged();}
     public void openMusic(){strip.openMusic();}
+    void choosePlayer(){if(!hasMenu())strip.choosePlayer();}
     public boolean hasMenu(){return sheet.open()||menu.getVisibility()==VISIBLE;}
     public boolean dismissMenu(){return sheet.close()||menu.close();}
     public void attachControls(FrameLayout stage, ViewGroup apps){
@@ -140,10 +146,12 @@ public final class HomeScreen extends FrameLayout {
         running=on;drive.running(on&&page!=2&&getVisibility()==VISIBLE);
         boolean motion=on&&page==2&&store.getBoolean("motion",true);
         photo.running(motion);
+        updateSpectrum();
         touchCover();
     }
     public int pageIndex(){return page;}
     public boolean seeking(){return music.dragging();}
+    public boolean touchingPlayer(){return music.tracking();}
     public void setPage(int index,boolean animate){
         if(index<0||index>2)index=0;
         if(page==index)return;
@@ -164,7 +172,7 @@ public final class HomeScreen extends FrameLayout {
         if(page<0)return;
         boolean cover=page==2;
         boolean day=store.getBoolean("light."+page,page==0);
-        art.theme(day);
+        art.theme(day);indicators.theme(day);inner.theme(day);
         boolean shown=!cover||bar;
         String source="";
         if(cover){
@@ -183,8 +191,12 @@ public final class HomeScreen extends FrameLayout {
         strip.setVisibility(shown?VISIBLE:GONE);strip.configure(page,art.ink);
         header.refresh();refresh();requestLayout();
     }
+    private void updateSpectrum(){
+        spectrum.active(running&&page>=0&&page!=2&&getVisibility()==VISIBLE&&hub.now.playing);
+    }
     public void refresh(){
-        drive.refresh();music.invalidate();forecast.invalidate();header.invalidate();
+        updateSpectrum();
+        drive.refresh();music.invalidate();forecast.refresh();header.invalidate();
         indicators.refresh();inner.refresh();sheet.refresh();
     }
     public void updateClock(String time,String date,String week){
@@ -207,7 +219,7 @@ public final class HomeScreen extends FrameLayout {
         if(hasMenu())menu.measure(exact(w),exact(h));
         if(page!=2)indicators.measure(MeasureSpec.makeMeasureSpec(260,MeasureSpec.AT_MOST),exact(layout.status));
         header.measure(exact(page==2?w:340),exact(page==2?(bar?layout.dock.y:h):layout.status));
-        measureBox(drive,layout.car);measureBox(music,layout.audio);measureBox(forecast,layout.weather);
+        measureBox(drive,layout.car);measureBox(music,layout.audio);measureBox(spectrum,layout.audio);measureBox(forecast,layout.weather);
         int start=page==2?layout.audio.right()+20:layout.dock.x;
         if(strip.getVisibility()!=GONE)strip.measure(exact(layout.dock.right()-start),exact(layout.dock.h));
         setMeasuredDimension(w,h);
@@ -215,7 +227,7 @@ public final class HomeScreen extends FrameLayout {
     protected void onLayout(boolean changed,int l,int t,int r,int b){
         photo.layout(0,0,r-l,b-t);glass.layout(0,0,r-l,b-t);
         if(hasMenu())menu.layout(0,0,r-l,b-t);
-        place(drive,layout.car);place(forecast,layout.weather);place(music,layout.audio);
+        place(drive,layout.car);place(forecast,layout.weather);place(music,layout.audio);place(spectrum,layout.audio);
         int start=page==2?layout.audio.right()+20:layout.dock.x;
         if(strip.getVisibility()!=GONE)strip.layout(start,layout.dock.y,layout.dock.right(),layout.dock.bottom());
         header.layout(0,0,header.getMeasuredWidth(),header.getMeasuredHeight());
@@ -224,20 +236,42 @@ public final class HomeScreen extends FrameLayout {
     private void toggle(String key,boolean def){
         store.edit().putBoolean(key,!store.getBoolean(key,def)).apply();sync();
     }
+    private void chooseCard(){
+        final boolean selected=store.getBoolean("weatherCard",false);
+        menu.show("卡片内容",new String[]{"日历","天气","天气城市"},1,selected?1:0,new HomeMenu.Icons(){
+            public android.graphics.drawable.Drawable get(int i){
+                String calendar="M6 5H18C20 5 21 6 21 8V18C21 20 20 21 18 21H6C4 21 3 20 3 18V8C3 6 4 5 6 5Z M8 3V7 M16 3V7 M3 10H21 M8 15H9 M14 15H15";
+                return new CockpitArt.Glyph(i==0?calendar:i==1?StatusBar.SUN:StatusBar.GPS,0xffeaf5ff,false);
+            }
+        },new HomeMenu.Pick(){
+            public void select(int i){
+                if(i==2){cities();return;}
+                boolean weather=i==1;
+                store.edit().putBoolean("weatherCard",weather).apply();
+                forecast.selectWeather(weather);
+                if(!weather)return;
+                if(!hub.weather.online){
+                    android.widget.Toast.makeText(getContext(),"当前离线，联网后显示天气",0).show();
+                }else if(!hub.weather.usable()){
+                    android.widget.Toast.makeText(getContext(),"正在获取天气…",0).show();
+                    if(!hub.weather.loading)actions.onWeatherRefresh();
+                }
+            }
+        });
+    }
     private void cities(){
         final String[][] list=WeatherCities.LIST;
-        String[] titles=new String[list.length+2];
-        titles[0]="刷新天气";titles[1]="自动定位";
-        int code=prefs.getWeatherManualAdcode(),selected=code==0?1:-1;
+        String[] titles=new String[list.length+1];
+        titles[0]="自动定位";
+        int code=prefs.getWeatherManualAdcode(),selected=code==0?0:-1;
         for(int i=0;i<list.length;i++){
-            titles[i+2]=list[i][0];
-            if(Integer.parseInt(list[i][1])==code)selected=i+2;
+            titles[i+1]=list[i][0];
+            if(Integer.parseInt(list[i][1])==code)selected=i+1;
         }
         menu.show("天气城市",titles,6,selected,new HomeMenu.Pick(){
             public void select(int i){
-                if(i==0){actions.onWeatherRefresh();return;}
                 if(hub.weather()==null)return;
-                hub.weather().setManualCity(i==1?0:Integer.parseInt(list[i-2][1]),i==1?"":list[i-2][0]);
+                hub.weather().setManualCity(i==0?0:Integer.parseInt(list[i-1][1]),i==0?"":list[i-1][0]);
                 forecast.invalidate();
             }
         });
@@ -286,10 +320,10 @@ public final class HomeScreen extends FrameLayout {
                 if(w.usable())art.type(c,w.city+"    ·    "+w.text+"    "+w.temp+"°",x+8,y+114,23,Color.WHITE,false,460);
                 art.text.clearShadowLayer();
             }else{
-                art.number(c,clock,28,28,23,Color.WHITE,false);
-                p.setColorFilter(null);p.setColor(0x77ffffff);p.setStrokeWidth(1);
+                art.number(c,clock,28,28,23,art.ink,false);
+                p.setColor(art.light?0x48132440:0x55ffffff);p.setStrokeWidth(1);
                 c.drawLine(112,11,112,45,p);
-                art.type(c,date,128,28,20,Color.WHITE,false,375);
+                art.type(c,date,128,28,20,art.sub,false,375);
             }
         }
     }

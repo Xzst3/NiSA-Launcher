@@ -47,7 +47,7 @@ import java.util.concurrent.Executors;
  * 查不到，所以候选顺序是 cityadcode → 区级 adcode → provinceadcode，逐个试到有数据为止。
  *
  * <p>网络这一层**全部在后台线程**：车机 API 19 上任何一次主线程网络调用都是卡桌面的风险。
- * 定位失败 / 没网 / 接口挂了，就把快照标成不可用，UI 整段隐藏（车机上不留占位）。
+ * 联网状态和天气缓存分开维护，桌面在断网或无有效预报时显示日历。
  */
 public final class WeatherProvider {
 
@@ -89,7 +89,8 @@ public final class WeatherProvider {
     private boolean started;
 
     /** 一次只允许一个请求在跑（poll 与手动刷新会撞车）。 */
-    private volatile boolean busy;
+    private boolean busy;
+    private int cityRevision;
     private long lastAttemptMs;
 
     /* v1.9.30：上一次成功取天气时用的位置，用于“移动超过 5km 就刷新”。
@@ -100,7 +101,7 @@ public final class WeatherProvider {
     private final Runnable poll = new Runnable() {
         public void run() {
             if (!started) return;
-            if (shouldRefresh()) fetch(null);
+            checkNetwork();
             main.postDelayed(this, POLL_MS);
         }
     };
@@ -118,6 +119,7 @@ public final class WeatherProvider {
         started = true;
 
         /* 先把上次成功的快照读出来——冷启动就能显示，不用等网络 */
+        hub.weather.online = hasNetwork();
         restoreCache();
         hub.notifyWeatherPublic();
 
@@ -139,7 +141,7 @@ public final class WeatherProvider {
         netWatcher = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent i) {
-                if (shouldRefresh()) fetch(null);
+                checkNetwork();
             }
         };
         IntentFilter f = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
@@ -177,12 +179,16 @@ public final class WeatherProvider {
     /** 设置页选城市：adcode = 0 表示回到自动定位。 */
     public void setManualCity(int adcode, String name) {
         prefs.setWeatherManual(adcode, name == null ? "" : name);
-        lastFetchPosValid = false;
-        // 手动改城市后缓存作废，避免旧城市的数据先闪一下
-        hub.weather.clear();
+        // Invalidate an in-flight response as well as the persisted snapshot.
+        synchronized (hub.weather) {
+            cityRevision++;
+            lastFetchPosValid = false;
+            hub.weather.clear();
+            prefs.setWeatherCache("");
+        }
+        lastAttemptMs = SystemClock.elapsedRealtime() - RETRY_MS;
         hub.notifyWeatherPublic();
-        lastAttemptMs = 0;
-        fetch(null);
+        if (!busy && hasNetwork()) fetch(null);
     }
 
     public String manualCityName() {
@@ -195,9 +201,20 @@ public final class WeatherProvider {
 
     /* ================= 调度 ================= */
 
+    private void checkNetwork() {
+        if (!started) return;
+        boolean online = hasNetwork();
+        boolean changed = online != hub.weather.online;
+        if (changed) {
+            hub.weather.online = online;
+            hub.notifyWeatherPublic();
+        }
+        if (online && !busy && ((changed && !hub.weather.usable()) || shouldRefresh())) {
+            fetch(null);
+        }
+    }
+
     private boolean shouldRefresh() {
-        if (busy) return false;
-        if (!hasNetwork()) return false;
         long now = SystemClock.elapsedRealtime();
         /* v2.1.0：缓存墙钟年龄超过 30 分钟就刷新，避免冷启动后一直拿旧数据。 */
         if (hub.weather.ok() && hub.weather.fetchedAtMs > 0
@@ -260,9 +277,17 @@ public final class WeatherProvider {
             if (done != null) done.onDone(false, "正在获取天气…");
             return;
         }
+        hub.weather.online = hasNetwork();
+        if (!hub.weather.online) {
+            hub.notifyWeatherPublic();
+            if (done != null) done.onDone(false, "当前没有网络");
+            return;
+        }
+        final int revision = cityRevision;
         busy = true;
         lastAttemptMs = SystemClock.elapsedRealtime();
         hub.weather.loading = true;
+        hub.notifyWeatherPublic();
 
         bg.execute(new Runnable() {
             public void run() {
@@ -272,20 +297,31 @@ public final class WeatherProvider {
                     if (!hasNetwork()) {
                         msg = "当前没有网络";
                     } else {
-                        msg = doFetch();
-                        ok = hub.weather.ok();
+                        msg = doFetch(revision);
+                        // A cached temperature is not evidence of a successful refresh.
+                        ok = msg == null;
+                        if (ok) {
+                            msg = "天气已更新：" + hub.weather.city + " " + hub.weather.temp
+                                    + "° " + hub.weather.text;
+                        }
                     }
                 } catch (Throwable t) {
                     Log.w(TAG, "fetch: " + t);
                     msg = "天气获取失败";
                     ok = false;
                 } finally {
-                    busy = false;
-                    hub.weather.loading = false;
                     final boolean fOk = ok;
                     final String fMsg = msg;
                     main.post(new Runnable() {
                         public void run() {
+                            busy = false;
+                            hub.weather.loading = false;
+                            if (!started) return;
+                            hub.weather.online = hasNetwork();
+                            if (revision != cityRevision) {
+                                fetch(null);
+                                return;
+                            }
                             hub.notifyWeatherPublic();
                             if (done != null) done.onDone(fOk, fMsg);
                         }
@@ -296,7 +332,8 @@ public final class WeatherProvider {
     }
 
     /** 后台线程。返回给用户看的一句话。 */
-    private String doFetch() {
+    /** Returns null only after committing a complete, current weather result. */
+    private String doFetch(int revision) {
         /* 1. 定 adcode */
         int[] cands;
         String city;
@@ -362,7 +399,9 @@ public final class WeatherProvider {
             int adcode = cands[i];
             String body = httpGet(URL_WEATHER + adcode);
             if (body == null) return "天气获取失败（网络）";
-            if (parseWeather(body, city)) {
+            synchronized (hub.weather) {
+                if (revision != cityRevision) return "天气城市已更改";
+                if (!parseWeather(body, city)) continue;
                 prefs.setWeatherAdcode(adcode);
                 prefs.setWeatherCity(city == null ? "" : city);
                 persistCache();
@@ -372,11 +411,9 @@ public final class WeatherProvider {
                     lastFetchPosValid = true;
                 }
                 hub.logPublic("WEA", "天气 " + city + " " + hub.weather.text + " "
-                        + hub.weather.temp + "° " + hub.weather.tempMin + "~"
-                        + hub.weather.tempMax + "° (" + hub.weather.reportTime
+                        + hub.weather.temp + "° (" + hub.weather.reportTime
                         + ", adcode=" + adcode + ")");
-                return "天气已更新：" + city + " " + hub.weather.temp + "° "
-                        + hub.weather.text;
+                return null;
             }
         }
         hub.logPublic("WEA", "天气接口没有该城市的返回，adcode 候选=" + cands.length);
@@ -501,13 +538,16 @@ public final class WeatherProvider {
             if (today == null) return false;
 
             JSONObject live = today.optJSONObject("live");
+            if (live == null || live.optString("weather_name").isEmpty()
+                    || parseInt(live.optString("temperature"), Integer.MIN_VALUE) == Integer.MIN_VALUE) {
+                return false;
+            }
             DataHub.Weather w = hub.weather;
             synchronized (w) {
                 w.city = city == null ? "" : city;
-                w.text = live == null ? "" : live.optString("weather_name");
-                w.code = live == null ? -1 : parseInt(live.optString("weather_code"), -1);
-                w.temp = live == null ? Integer.MIN_VALUE
-                        : parseInt(live.optString("temperature"), Integer.MIN_VALUE);
+                w.text = live.optString("weather_name");
+                w.code = parseInt(live.optString("weather_code"), -1);
+                w.temp = parseInt(live.optString("temperature"), Integer.MIN_VALUE);
                 w.reportTime = today.optString("report_time");
                 w.tempMax = Integer.MIN_VALUE;
                 w.tempMin = Integer.MIN_VALUE;

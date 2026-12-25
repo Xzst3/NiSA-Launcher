@@ -1129,18 +1129,12 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     private void updateTopbarTheme() {
         if (statusBar == null) return;
         statusBar.setActive(current);
-        boolean minim = current < 0 && home != null && home.pageIndex() == 2;
-        /* v2.2.1：极简页回退 v2.1.9 —— 这一页不挂顶栏，三张竖卡铺满整屏。
-         * 其余 2 个主页 + 5 个内页顶栏照常驻。 */
+        // 首页由 HomeScreen 绘制顶栏，封面保持全屏。
         statusBar.setVisibility(current < 0 ? View.GONE : View.VISIBLE);
         /* v2.2.3：顶栏昼夜图标必须和**壁纸同一判据**（effectiveNight 含时段兜底）。
          * 原来读 ThemeState.isNight()——它只认车灯/手动，车里没接诊断线时恒为 false，
          * 于是壁纸已经是星空、图标还挂着太阳，两套判据打架。 */
         boolean night = effectiveNight();
-        /* v2.7.4：只有极简页（固定浅纸底）才用深色字。
-         * 其余情况顶栏永远是白字 —— 背景不够亮由 WallpaperView 的顶部补黑保证，
-         * 不再"按亮度猜字色"（猜错一次就是深字糊在深底上，用户看到的就是这个）。 */
-
         statusBar.setNight(night);
         /* v1.0.2 第 3 项：导航区大字改按**导航条带**自身的亮度分流（缓存值）。
          * 原来复用顶栏采样——明暗混杂壁纸上"上暗下亮"时会判反。 */
@@ -1690,7 +1684,12 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 }
                 break;
             case android.view.MotionEvent.ACTION_MOVE:
-                if (current < 0 && home.seeking()) return super.dispatchTouchEvent(ev);
+                // The child that received DOWN owns horizontal movement, even outside its bounds.
+                // Keep vertical pulls available to the side panels and status bar.
+                if (current < 0 && home.touchingPlayer() &&
+                        (home.seeking() || Math.abs(ev.getX()-pageDownX)>=Math.abs(ev.getY()-pageDownY))) {
+                    return super.dispatchTouchEvent(ev);
+                }
                 // A downward pull from the custom bar opens the same controls on every page.
                 if (!pageFired && !edgeFired && !quickFired && home!=null &&
                         (quickPanel==null || !quickPanel.isShowing())) {
@@ -1721,6 +1720,11 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                     if (inBand && qdy < -dyNeed && Math.abs(qdy) > Math.abs(qdx) * 1.5f
                             && !home.seeking()) {
                         quickFired = true;
+                        if(home.touchingPlayer()){
+                            android.view.MotionEvent cancel=android.view.MotionEvent.obtain(ev);
+                            cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                            super.dispatchTouchEvent(cancel);cancel.recycle();
+                        }
                         quickPanel.show(pageDownX <= band ? 1 : 2);
                         return true;
                     }
@@ -1748,7 +1752,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                         return true;   // 吃掉这次手势，别再传给卡片
                     }
                 } else if (current < 0 && !pageFired && edgeSide == 0 && !downOnDock
-                        && !home.seeking()) {
+                        && !home.touchingPlayer()) {
                     /* 首页：左右滑 = 在两套主页布局之间切换（v1.7.0 双主页）。
                      * v1.0.2 第 6 项：设置里开启「锁定当前主页」后不再切换，
                      * 用户仍可以从设置里的入口主动换样式。锁定重启保留（Prefs 落盘）。

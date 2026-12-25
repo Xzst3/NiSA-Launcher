@@ -19,16 +19,40 @@ final class NowPlaying extends View {
     private Bitmap displayed;
     private int page;
     private float cx,cy,step,downX,downY,drag=-1;
-    private boolean moved;
+    private boolean moved,choosing,tracking;
+    boolean tracking(){return tracking;}
+    private void cancelTouch(){
+        removeCallbacks(hold);
+        tracking=choosing=moved=false;
+        drag=-1;pressedKey=2;invalidate();
+    }
+    private final Runnable hold=new Runnable(){
+        @Override public void run(){
+            if(!isShown()||!hasWindowFocus()||moved||drag>=0||host.hasMenu())return;
+            choosing=true;
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            host.choosePlayer();
+        }
+    };
+    @Override protected void onDetachedFromWindow(){cancelTouch();super.onDetachedFromWindow();}
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(!focused)cancelTouch();
+    }
     private int pressedKey=2;
     private final HomeScreen host;
     NowPlaying(Context c, CockpitArt art, DataHub hub, HomeScreen host) {
         super(c);this.art=art;this.hub=hub;this.host=host;
         slop=ViewConfiguration.get(c).getScaledTouchSlop();
-        setContentDescription("音乐播放控制");
+        setContentDescription("音乐播放控制，轻点封面或曲名打开播放器，长按选择播放器，左滑下一首，右滑上一首");
     }
-    void configure(int index){page=index;drag=-1;arrange();invalidate();}
+    void configure(int index){if(page!=index)cancelTouch();page=index;arrange();invalidate();}
     boolean dragging(){return drag>=0;}
+    RectF progressTrack(){return track;}
+    float spectrumHeight(){
+        float clearance=page==0?getHeight()*.675f+16:Math.max(album.bottom,album.centerY()+34);
+        return Math.min(28,track.top-clearance-12);
+    }
     protected void onSizeChanged(int w,int h,int ow,int oh){arrange();}
     private void arrange(){
         float w=getWidth(),h=getHeight();
@@ -37,13 +61,13 @@ final class NowPlaying extends View {
         if(page==0){
             float s=Math.min(w*.68f,h*.45f),top=(h*.57f-s)/2;
             album.set(cx-s/2,top,cx+s/2,top+s);
-            track.set(w*.09f,h*.762f-5,w*.91f,h*.762f+5);
-            cy=h*.88f;step=w*.23f;
+            track.set(w*.09f,h*.810f-5,w*.91f,h*.810f+5);
+            cy=h*.90f;step=w*.23f;
         }else if(page==1){
             float s=Math.min(h*.34f,w*.30f),top=h*.26f-s*.5f;
             album.set(24,top,24+s,top+s);
-            track.set(28,h*.55f-5,w-28,h*.55f+5);
-            cy=h*.78f;step=w*.26f;
+            track.set(28,h*.638f-5,w-28,h*.638f+5);
+            cy=h*.81f;step=w*.26f;
         }else{
             album.set(5,(h-55)/2,60,(h+55)/2);
             cx=w-82;cy=h/2;step=52;
@@ -108,34 +132,57 @@ final class NowPlaying extends View {
         }
     }
     private float ratio(float x){return Math.min(1,Math.max(0,(x-track.left)/track.width()));}
+    // The seek bar reserves a touch band even when the current source cannot seek.
+    private boolean overControls(float x,float y){
+        return (track.isEmpty()||y>track.centerY()+25)
+                && Math.abs(y-cy)<=Math.max(34,getHeight()*.105f)&&Math.abs(x-cx)<step*1.5f;
+    }
     public boolean onTouchEvent(MotionEvent e){
         float x=e.getX(),y=e.getY();
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
+                removeCallbacks(hold);tracking=true;choosing=false;pressedKey=2;drag=-1;
                 moved=false;downX=x;downY=y;
-                if(Math.abs(y-cy)<=Math.max(34,getHeight()*.105f)&&Math.abs(x-cx)<step*1.52f){
+                if(overControls(x,y)){
                     pressedKey=Math.round((x-cx)/step);invalidate();
                 }
                 if(!track.isEmpty()&&Math.abs(y-track.centerY())<=25&&hub.now.durationMs>0&&hub.now.source!=1){
                     drag=ratio(x);invalidate();
                 }
+                if(pressedKey==2&&drag<0&&(track.isEmpty()||y<track.centerY()-25))
+                    postDelayed(hold,ViewConfiguration.getLongPressTimeout());
                 return true;
             case MotionEvent.ACTION_MOVE:
+                if(!tracking||choosing)return true;
                 if(Math.abs(x-downX)>slop||Math.abs(y-downY)>slop)moved=true;
+                if(moved)removeCallbacks(hold);
                 if(moved&&pressedKey!=2){pressedKey=2;invalidate();}
                 if(drag>=0){drag=ratio(x);invalidate();}
                 return true;
             case MotionEvent.ACTION_UP:
+                if(!tracking)return true;
+                tracking=false;
+                removeCallbacks(hold);
+                if(choosing){choosing=false;return true;}
+                boolean wasControl=pressedKey!=2;
                 pressedKey=2;invalidate();
                 if(drag>=0){drag=-1;host.actions.onSeek(ratio(x));invalidate();return true;}
-                if(moved)return true;
-                if(Math.abs(y-cy)<=Math.max(34,getHeight()*.105f)&&Math.abs(x-cx)<step*1.52f){
+                // Resolve only once on release. A scrub or a long press already returned above.
+                float dx=x-downX,dy=y-downY;
+                float threshold=Math.max(48,Math.min(76,getWidth()*.15f));
+                if(Math.abs(dx)>=threshold&&Math.abs(dx)>1.5f*Math.abs(dy)){
+                    if(dx<0)host.actions.onMusicNext();else host.actions.onMusicPrev();
+                    return true;
+                }
+                if(moved||Math.abs(dx)>slop||Math.abs(dy)>slop)return true;
+                if(wasControl&&overControls(x,y)){
                     if(x<cx-step*.5f)host.actions.onMusicPrev();
                     else if(x>cx+step*.5f)host.actions.onMusicNext();
                     else performClick();
-                }else if(track.isEmpty()||y<track.centerY()-25)host.openMusic();
+                }else if(!wasControl&&(track.isEmpty()||Math.max(y,downY)<track.centerY()-25))host.openMusic();
                 return true;
-            case MotionEvent.ACTION_CANCEL:pressedKey=2;drag=-1;invalidate();return true;
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_CANCEL:cancelTouch();return true;
             default:return true;
         }
     }

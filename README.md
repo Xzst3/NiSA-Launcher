@@ -4,7 +4,7 @@
 
 我希望平时上车能直接看到车速和正在播放的歌，打开导航只需点一下常用应用。停车时可以切到极简封面，换成自己喜欢的壁纸。
 
-**当前版本 v1.1.3** · [更新记录](CHANGELOG.md) · [上游项目原版说明](https://github.com/ybshayu/NiSA-Launcher/blob/be62bac6099f571ca30eeb346156203a7e7ab831/README.md)
+**当前版本 v1.1.7** · [更新记录](CHANGELOG.md) · [上游项目原版说明](https://github.com/ybshayu/NiSA-Launcher/blob/be62bac6099f571ca30eeb346156203a7e7ab831/README.md)
 
 ## 适合哪些车机
 
@@ -24,16 +24,19 @@
 
 | 模式 | 主要内容 |
 | --- | --- |
-| 日常桌面 | 左侧显示车速和白色车模，中间控制音乐，右侧显示天气或日历。底部是常用应用。 |
-| 全景座舱 | 放大车速和车模，应用栏移到左侧。右侧保留天气和音乐，收到有效数据时可显示油量和里程。 |
+| 日常桌面 | 左侧显示车速和白色车模，中间控制音乐，右侧默认显示月历，可切换到天气。底部是常用应用。 |
+| 全景座舱 | 放大车速和车模，应用栏移到左侧。右侧显示本周日历或天气，下方是音乐，收到有效数据时可显示油量和里程。 |
 | 极简封面 | 时间和日期位置固定，壁纸缓慢移动。轻点封面显示或收起底栏，长按打开桌面外观。 |
 
 ## 常用操作
 
-- **状态栏**　日常桌面和全景座舱左上角的时间可以点开桌面外观。点右上角的图标区打开控制中心。Wi-Fi、蓝牙的连接开关与状态图标的显示开关相互独立。
+- **状态栏**　日常桌面和全景座舱左上角的时间可以点开桌面外观。顶栏的玻璃、时间和图标随当前桌面的深浅配色切换，磨砂强度固定。点右上角的图标区打开控制中心。Wi-Fi、蓝牙的连接开关与状态图标的显示开关相互独立。
+- **日历和天气**　日常桌面与全景座舱共用一个选择，默认日历。长按卡片可选日历、天气或设置城市，轻点天气可刷新。离线或没有有效天气时显示日历，联网并取得有效天气后恢复原选择。
 - **切到其他应用**　NiSA 只在自己的窗口内隐藏系统状态栏。进入导航、音乐等外部应用后，NiSA 顶栏随桌面一起隐藏，系统栏是否可见由当前应用和车机系统决定。
 - **应用栏**　在桌面外观中选择五格或六格。第一格固定为「应用」，其余位置使用车机安装的真实应用图标。长按可替换、移动或移除，点空位添加。三个桌面分别记住排列。
 - **应用列表**　按行从左上角排列。可以搜索名称，筛选常用、下载或系统应用。长按可设为常用或隐藏，点「整理」可调整顺序、找回隐藏应用。
+- **音乐卡片**　轻点封面或曲名，默认打开上次识别到的播放器。长按可指定蓝牙音乐、Poweramp 等应用，选中后立即打开并记住选择。若原车播放器名称特殊，可从「其他应用」中选。点「跟随上次播放」恢复自动模式。在音乐组件内左滑下一首、右滑上一首，拖动进度条调整播放位置。组件外左右滑动切换桌面。播放键和手势始终控制当前音源。
+- **真实频谱**　日常桌面和全景座舱从 Android 输出混音读取频谱，32 根音柱从左侧高频排到右侧低频。只在前台播放时显示，静音、缺少有效信号或系统不支持时隐藏。原车蓝牙、USB、收音机可能绕过安卓混音。
 - **外观**　每个桌面独立保存浅色或深色样式和四档磨砂强度。点按选档，也可以滑动后松手生效。玻璃使用缩小的壁纸采样并缓存绘制结果。
 - **导航**　把已安装的导航应用放进应用栏，点图标直接进入导航。首页不内嵌地图。
 
@@ -42,6 +45,8 @@
 [车速逻辑](launcher/app/src/main/java/io/github/ybshayu/ns/data/SpeedTrend.java) 优先使用车辆服务和诊断数据，缺少有效数据时再尝试 GPS 或导航广播。连续 2.6 秒没有有效样本时显示占位符。两侧线条根据车速变化表现加减速，红色表示速度下降，无法据此判断刹车踏板状态或实际动能回收。
 
 [Poweramp 适配](launcher/app/src/main/java/io/github/ybshayu/ns/data/PowerampClient.java) 通过 [Poweramp 公开接口](https://github.com/maxmpz/powerampapi/tree/master/poweramp_api_lib) 接收曲目、歌手、专辑封面和播放进度。在 Poweramp build 709 上验证过播放中启动桌面和切歌后更新。封面由播放器提供。原车蓝牙、USB 和收音机仍依赖兼容的车机服务。
+
+[Android Visualizer](https://developer.android.com/reference/android/media/audiofx/Visualizer) 读取系统混音需要 `RECORD_AUDIO` 和 `MODIFY_AUDIO_SETTINGS` 两项权限。桌面只读取频域数据，不打开麦克风，不保存或上传音频。
 
 ## 从源码构建
 
@@ -53,7 +58,7 @@ build.cmd
 
 构建脚本直接调用 Android SDK 工具，无需 Android Studio 或 Gradle。首次构建会在 `launcher\keystore\` 生成本地调试签名，版本化安装包输出到 `launcher\build\out\`。覆盖安装需使用同一签名，请保留自己的密钥。构建脚本默认保留历史版本。
 
-[布局测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/CockpitLayoutTest.java) 和 [车速测试](launcher/app/src/test/java/io/github/ybshayu/ns/data/SpeedTrendTest.java) 可直接在主机 JDK 上运行，不需要连接车辆。
+[布局测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/CockpitLayoutTest.java)、[日历与天气测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/CardCalendarTest.java)、[频谱测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/SpectrumBandsTest.java)、[播放器测试](launcher/app/src/test/java/io/github/ybshayu/ns/data/MusicTargetTest.java) 和 [车速测试](launcher/app/src/test/java/io/github/ybshayu/ns/data/SpeedTrendTest.java) 可直接在主机 JDK 上运行，不需要连接车辆。
 
 ## 致谢与许可
 

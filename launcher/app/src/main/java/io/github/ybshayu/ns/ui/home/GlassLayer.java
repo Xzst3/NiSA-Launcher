@@ -17,6 +17,7 @@ final class GlassLayer extends View {
     Shader frost(){return frost;}
     private Bitmap image, custom;
     private final CoverPhoto cover;
+    private final StatusBar status;
     private Shader frost;
     private android.widget.ImageView drawer;
     // Keep older percentage preferences compatible with the four fixed stops.
@@ -50,7 +51,9 @@ final class GlassLayer extends View {
     private int revision;
     private String cacheKey;
 
-    GlassLayer(Context c, CockpitLayout layout, CoverPhoto cover) { super(c); this.layout=layout;this.cover=cover; }
+    GlassLayer(Context c, CockpitLayout layout, CoverPhoto cover, StatusBar status) {
+        super(c);this.layout=layout;this.cover=cover;this.status=status;
+    }
 
     void set(int page, boolean light, boolean bar, String name, Bitmap custom, View underlay, int revision){
         this.page=page;this.light=light;this.bar=bar;this.name=name;
@@ -78,7 +81,7 @@ final class GlassLayer extends View {
         final Bitmap input=custom!=null?custom:requested.equals(loaded)?image:null;
         if(!requested.equals(loaded)||requested.isEmpty()){
             image=null;cover.show(null);
-            if(!requested.equals(loaded))frost=null;
+            if(!requested.equals(loaded)){frost=null;status.setFrost(null);}
         }
         final Context context=getContext().getApplicationContext();
         WORK.execute(new Runnable(){public void run(){
@@ -103,6 +106,11 @@ final class GlassLayer extends View {
                 final Bitmap wall=decoded;
                 final Bitmap blurred=snapshot==null?Bitmap.createBitmap(320,smallH,Bitmap.Config.ARGB_8888):snapshot;
                 if(snapshot==null)CockpitArt.crop(new Canvas(blurred),wall,320,smallH,new Paint(Paint.FILTER_BITMAP_FLAG));
+                // Fixed blur for the 60-unit bar. Include the three box-pass margins.
+                final int stripRadius=7;
+                int rows=Math.min(smallH,(int)Math.ceil(60f*smallH/h)+3*stripRadius+1);
+                final Bitmap top=Bitmap.createBitmap(blurred,0,0,320,rows);
+                blur(top,stripRadius);
                 blur(blurred,radius);
                 post(new Runnable(){public void run(){
                     if(token!=generation)return;
@@ -110,6 +118,8 @@ final class GlassLayer extends View {
                     Matrix m=new Matrix();m.setScale(w/320f,h/(float)smallH);
                     frost=new BitmapShader(blurred,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
                     frost.setLocalMatrix(m);
+                    Shader strip=new BitmapShader(top,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+                    strip.setLocalMatrix(m);status.setFrost(strip);
                     if(drawer!=null)drawer.setImageBitmap(blurred);
                     invalidate();
                 }});
@@ -146,8 +156,7 @@ final class GlassLayer extends View {
             p.setShader(new LinearGradient(0,0,0,h,0x0007162d,0x4d020914,Shader.TileMode.CLAMP));
             c.drawRect(0,0,w,h,p);
         }else{
-            p.setShader(new LinearGradient(0,0,0,125,0x75051023,0x00051023,Shader.TileMode.CLAMP));
-            c.drawRect(0,0,w,125,p);
+            status.drawStrip(c,w,layout.status);
             panel(c,car,layout.car,25);panel(c,audio,layout.audio,25);panel(c,weather,layout.weather,25);
         }
         if(page!=2||bar)panel(c,dock,layout.dock,page==1?25:21);

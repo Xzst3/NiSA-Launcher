@@ -2,6 +2,7 @@ package io.github.ybshayu.ns.ui.home;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.*;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -31,7 +32,8 @@ public final class StatusBar extends FrameLayout {
     static final class Indicators extends LinearLayout {
         private final SharedPreferences prefs;
         private final DataHub hub;
-        private final IconView gps,bt,wifi;
+        private final IconView gps,bt,wifi,controls;
+        private boolean light;
         private final View divider;
         Indicators(Context c){
             super(c);hub=DataHub.get(c);prefs=c.getSharedPreferences("cockpit",0);
@@ -43,7 +45,7 @@ public final class StatusBar extends FrameLayout {
             wifi.setTranslationY(-2f);
             divider=new View(c);divider.setBackgroundColor(0x55ffffff);
             addView(divider,Ui.lpm(1,21,0,11,0,11,0));
-            item(c,CONTROLS,28);refresh();
+            controls=item(c,CONTROLS,28);refresh();
         }
         private IconView item(Context c,String path,int size){
             IconView v=Ui.icon(c,path,size,0xffffffff);
@@ -52,8 +54,15 @@ public final class StatusBar extends FrameLayout {
         }
         private void icon(IconView v,String key,boolean on){
             v.setVisibility(prefs.getBoolean(key,true)?VISIBLE:GONE);
-            int color=on?0xffffffff:0x88ffffff;
+            int color=light?(on?0xff132440:0x99132440):(on?0xfff8fbff:0x99f8fbff);
             if(v.getTag()==null||((Integer)v.getTag())!=color){v.setColor(color);v.setTag(color);}
+        }
+        void theme(boolean day){
+            if(light==day)return;
+            light=day;
+            divider.setBackgroundColor(day?0x48132440:0x55ffffff);
+            controls.setColor(day?0xff132440:0xfff8fbff);
+            refresh();
         }
         void refresh(){
             icon(gps,"gps",Heading.bearing()>=0||hub.carPos.valid());
@@ -67,11 +76,16 @@ public final class StatusBar extends FrameLayout {
     private final IconView[] nav=new IconView[4];
     private final IconView sun;
     private Listener listener;
-    private boolean night;
+    private final View sep;
+    private boolean night,light;
+    private final Paint glass=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private final RectF strip=new RectF();
+    private Shader frost;
+    private static final int[] PAGES={-1,0,1,3};
     private int active=-2;
 
     public StatusBar(Context c){
-        super(c);
+        super(c);setWillNotDraw(false);
         LinearLayout left=Ui.row(c);left.setGravity(Gravity.CENTER_VERTICAL);
         String[] paths={IconPaths.HOUSE_FILL,IconPaths.GRID_FILL,IconPaths.IMG,IconPaths.GEAR_FILL};
         String[] labels={"首页","应用","壁纸","设置"};
@@ -96,7 +110,7 @@ public final class StatusBar extends FrameLayout {
             }});
             left.addView(b,62,52);
         }
-        View sep=new View(c);sep.setBackgroundColor(0x50ffffff);
+        sep=new View(c);sep.setBackgroundColor(0x50ffffff);
         left.addView(sep,Ui.lpm(1,20,0,8,0,8,0));
         sun=Ui.icon(c,SUN,29,0xffffd88b);
         sun.setContentDescription("切换昼夜壁纸");
@@ -119,13 +133,45 @@ public final class StatusBar extends FrameLayout {
     public void setActive(int current){
         if(active==current)return;
         active=current;
-        int[] pages={-1,0,1,3};
-        for(int i=0;i<4;i++)nav[i].setColor(current==pages[i]?0xff74baff:0xfff5f8ff);
+        tintNav();
+    }
+    private void tintNav(){
+        for(int i=0;i<nav.length;i++){
+            nav[i].setColor(active==PAGES[i]?(light?0xff065cbd:0xff83c6ff):(light?0xff132440:0xfff5f8ff));
+        }
+    }
+    void theme(boolean day){
+        if(light==day)return;
+        light=day;
+        time.setTextColor(day?0xff132440:0xfff8fbff);
+        date.setTextColor(day?0xff334865:0xffe6efff);
+        sep.setBackgroundColor(day?0x48132440:0x50ffffff);
+        indicators.theme(day);
+        tintNav();tintSun();invalidate();
+    }
+    void setFrost(Shader texture){frost=texture;invalidate();}
+    // Home and the inner pages share a single top strip in screen coordinates.
+    void drawStrip(Canvas canvas,int width,int height){
+        strip.set(14,5,width-14,height-5);
+        if(frost!=null){
+            glass.setColor(Color.WHITE);glass.setShader(frost);
+            canvas.drawRoundRect(strip,17,17,glass);
+            glass.setShader(null);
+        }
+        int tint=light?0xcceaf2ff:0xaf0c1c32;
+        glass.setColor(frost==null?tint|0xff000000:tint);
+        canvas.drawRoundRect(strip,17,17,glass);
+    }
+    @Override protected void onDraw(Canvas canvas){
+        drawStrip(canvas,getWidth(),getHeight());
+    }
+    private void tintSun(){
+        sun.setColor(light?(night?0xff235da6:0xff995001):(night?0xffb2d5ff:0xffffd88b));
     }
     public void setNight(boolean on){
         if(night==on)return;
         night=on;sun.setPath(on?IconPaths.MOON:SUN,24,24,2);
-        sun.setColor(on?0xffb2d5ff:0xffffd88b);
+        tintSun();
     }
     public void pulseDayNight(){
         sun.setScaleX(.85f);sun.setScaleY(.85f);sun.animate().scaleX(1).scaleY(1).setDuration(180).start();

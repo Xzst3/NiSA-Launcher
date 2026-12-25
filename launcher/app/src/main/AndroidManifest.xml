@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.ybshayu.ns"
-    android:versionCode="8"
-    android:versionName="1.1.3">
+    android:versionCode="12"
+    android:versionName="1.1.7">
 
     <uses-sdk android:minSdkVersion="16" android:targetSdkVersion="19" />
 
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Visualizer(0): frequency data of the Android output mix. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- v2.1.0：开机/回家后被高德抢前台时把桌面任务拉回来 -->
     <uses-permission android:name="android.permission.REORDER_TASKS" />
     <uses-permission android:name="android.permission.BLUETOOTH" />

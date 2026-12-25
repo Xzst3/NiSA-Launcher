@@ -3,21 +3,18 @@ package io.github.ybshayu.ns.ui.home;
 import android.content.Context;
 import android.graphics.*;
 import android.view.View;
-import java.util.Calendar;
-import io.github.ybshayu.ns.data.Prefs;
 import io.github.ybshayu.ns.data.DataHub;
 
 /** Display only reported temperatures; the secondary panel collapses without a forecast. */
 final class ForecastView extends View {
     boolean expanded;
     private final CockpitArt art;
-    private final Prefs prefs;
+    private boolean weatherSelected;
     private static final String[] WEEK={"一","二","三","四","五","六","日"};
     private final String[] dates=new String[31];
-    private final Calendar cal=Calendar.getInstance();
+    private final CardCalendar grid=new CardCalendar();
     private long minute=-1;
-    private int today,offset,count,dayIndex;
-    private String month,weekday;
+    private String month,weekday,shortMonth;
     private final DataHub.Weather w;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF r=new RectF();
@@ -26,11 +23,22 @@ final class ForecastView extends View {
     private final Path moon=new Path();
     private static final String[] days={"今天","明天","后天"};
     ForecastView(Context c,CockpitArt art,DataHub hub){
-        super(c);this.art=art;w=hub.weather;prefs=new Prefs(c);
+        super(c);this.art=art;w=hub.weather;
         for(int i=0;i<31;i++)dates[i]=String.valueOf(i+1);
         moon.moveTo(76,0);moon.cubicTo(42,10,46,60,82,65);
         moon.cubicTo(101,66,113,54,117,43);moon.cubicTo(90,57,65,26,76,0);
-        setContentDescription("刷新天气");
+        selectWeather(false);
+    }
+    void selectWeather(boolean selected){
+        weatherSelected=selected;
+        refresh();
+    }
+    void refresh(){
+        String description=!weatherSelected?"日历，长按选择卡片":
+                CardCalendar.showWeather(true,w.online,w.usable())?"天气，点击刷新，长按选择卡片":
+                "日历，天气暂不可用，点击重试，长按选择卡片";
+        if(!description.equals(getContentDescription()))setContentDescription(description);
+        invalidate();
     }
     private void icon(Canvas c,float x,float y,float s,String desc){
         if(desc==null||desc.length()==0)return;
@@ -38,7 +46,7 @@ final class ForecastView extends View {
         boolean cloudy=rain||snow||desc.contains("阴")||desc.contains("雾");
         c.save();c.translate(x,y);c.scale(s,s);p.setColor(Color.WHITE);
         if(!cloudy){
-            if(art.light){p.setShader(sun);c.drawCircle(desc.equals("晴")?56:79,desc.equals("晴")?48:35,35,p);}
+            if(grid.hour>=6&&grid.hour<18){p.setShader(sun);c.drawCircle(desc.equals("晴")?56:79,desc.equals("晴")?48:35,35,p);}
             else{p.setColor(0xffffebaf);c.drawPath(moon,p);}
         }
         if(!desc.equals("晴")){
@@ -60,12 +68,19 @@ final class ForecastView extends View {
         float scale=Math.min(height/h,width/(full?409f:361f));
         float a=width/scale;
         c.save();c.translate(0,(height-h*scale)/2);c.scale(scale,scale);
+        long now=System.currentTimeMillis();
+        if(minute!=now/60000L){
+            minute=now/60000L;grid.update(now);
+            shortMonth=grid.month+" 月";
+            month=grid.year+" 年   "+shortMonth;
+            weekday="星期"+WEEK[grid.column];
+        }
         synchronized(w){
-            if(!w.usable()){
+            if(!CardCalendar.showWeather(weatherSelected,w.online,w.usable())){
                 calendar(c,a,h,full);
                 c.restore();return;
             }
-            art.type(c,w.city,27,40,23,art.ink,false,a-48);
+            art.type(c,w.loading?"正在刷新…":w.city,27,40,23,art.ink,false,a-48);
             String temp=w.temp+"°";
             float size=full?96:78;
             art.text.setTypeface(art.bold);art.text.setTextSize(size);
@@ -98,46 +113,37 @@ final class ForecastView extends View {
         }
         c.restore();
     }
-    // Use the local calendar if the unit is offline. No placeholder forecasts.
     private void calendar(Canvas c,float a,float h,boolean full){
-        long now=System.currentTimeMillis();
-        if(minute!=now/60000L){
-            minute=now/60000L;cal.setTimeInMillis(now);
-            today=cal.get(Calendar.DAY_OF_MONTH);
-            month=cal.get(Calendar.YEAR)+" 年   "+(cal.get(Calendar.MONTH)+1)+" 月";
-            dayIndex=(cal.get(Calendar.DAY_OF_WEEK)+5)%7;
-            offset=(dayIndex-today+36)%7;
-            weekday="星期"+WEEK[dayIndex];
-            count=cal.getActualMaximum(Calendar.DAY_OF_MONTH);
+        if(full){
+            art.type(c,month,27,54,27,art.ink,false,a-143);
+            art.type(c,weekday,a-68,54,21,art.sub,true,90);
+        }else{
+            art.number(c,dates[grid.today-1],a*.32f,90,94,art.ink,true);
+            art.type(c,shortMonth,a*.56f,66,27,art.ink,false,a*.4f);
+            art.type(c,weekday,a*.56f,113,22,art.sub,false,a*.4f);
         }
-        float top=full?64:58;
-        art.type(c,month,28,top,full?25:22,art.ink,false,a-155);
-        art.type(c,weekday,a-105,top,full?21:20,art.sub,false,92);
-        float start=full?126:118;
-        int rows=full?(count+offset+6)/7:1;
-        float gap=full?Math.min(53,273f/rows):56;
-        float col=(a-44)/7;
+        float line=full?103:172;
+        p.setColor(art.ink);p.setAlpha(45);p.setStrokeWidth(1);
+        c.drawLine(26,line,a-26,line,p);
+        float start=full?146:218;
+        int rows=full?grid.rows:1;
+        float gap=(h-start-54)/rows;
+        float col=(a-38)/7;
         for(int i=0;i<7;i++){
-            float x=22+(i+.5f)*col;
-            art.type(c,WEEK[i],x,start,17,art.sub,true,col);
+            float x=19+(i+.5f)*col;
+            art.type(c,WEEK[i],x,start,18,art.sub,true,col);
             for(int j=0;j<rows;j++){
-                int day=full?1+i-offset+7*j:today+i-dayIndex;
-                if(day<1||day>count)continue;
+                int day=full?1+i-grid.offset+7*j:grid.week[i];
+                if(full&&(day<1||day>grid.count))continue;
                 float y=start+gap*(j+1);
-                if(day==today){
+                boolean current=full?day==grid.today:i==grid.column;
+                if(current){
                     p.setColor(art.light?0xff175adc:0xffd5ecff);
-                    c.drawCircle(x,y,Math.min(20,col*.43f),p);
+                    c.drawCircle(x,y,Math.min(21,col*.43f),p);
                 }
-                art.number(c,dates[day-1],x,y,19,day!=today?art.ink:art.light?Color.WHITE:0xff0c2846,true);
+                art.number(c,dates[day-1],x,y,full?22:20,!current?art.ink:art.light?Color.WHITE:0xff0c2846,true);
             }
         }
-        float y=h-62;
-        r.set(25,y-31,a-25,y+31);
-        p.setColor(art.light?0x65ffffff:0x21ffffff);
-        c.drawRoundRect(r,17,17,p);
-        String city=prefs.getWeatherManualName();
-        String label=w.loading?"正在更新天气":(city==null||city.isEmpty()?"选择天气城市":city+" · 天气设置");
-        art.type(c,label,a/2,y,20,art.ink,true,a-73);
     }
     private static String range(int low,int high){
         return low==Integer.MIN_VALUE||high==Integer.MIN_VALUE?"":low+"° / "+high+"°";

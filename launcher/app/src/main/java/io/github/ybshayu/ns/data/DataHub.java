@@ -241,6 +241,7 @@ public final class DataHub {
         public String reportTime = "";    // 接口给的数据时间
         public long updatedMs;            // 本地取到的时刻（开机计时）
         public long fetchedAtMs;          // 本地取到的时刻（墙钟，跨重启判过期）
+        public boolean online;
         public boolean loading;
         public String failMsg = "";
 
@@ -368,6 +369,18 @@ public final class DataHub {
     private int anaviTotal;
 
     private final PowerampClient poweramp;
+    private final android.content.SharedPreferences musicPrefs;
+    private String lastPlayer;
+    private void rememberPlayer(Music active){
+        String source=active==poweramp.slot?MusicTarget.POWERAMP:
+                active==music?MusicTarget.BLUETOOTH:active==usbSlot?MusicTarget.USB:MusicTarget.RADIO;
+        long progress=active.realPosMs>=0?active.realPosMs:active.playedMs;
+        String next=MusicTarget.remember(lastPlayer,source,active.playing,active.hasData()?progress:0);
+        if(!lastPlayer.equals(next)){
+            lastPlayer=next;
+            musicPrefs.edit().putString(MusicTarget.LAST,next).apply();
+        }
+    }
     public boolean powerampSelected(){return now==poweramp.slot;}
     private void chooseMusic(){
         // Do not report local playback as a Bluetooth connection.
@@ -376,10 +389,13 @@ public final class DataHub {
         boolean useLocal=poweramp.available() && car!=radioSlot &&
                 (poweramp.slot.playing || (!car.playing && (now==poweramp.slot||!car.hasData())));
         now=useLocal?poweramp.slot:car;
+        rememberPlayer(now);
     }
 
     private DataHub(Context c) {
         ctx = c.getApplicationContext();
+        musicPrefs=ctx.getSharedPreferences("cockpit",Context.MODE_PRIVATE);
+        lastPlayer=musicPrefs.getString(MusicTarget.LAST,"");
         poweramp=new PowerampClient(ctx,this);
         prefs = new Prefs(ctx);
     }
