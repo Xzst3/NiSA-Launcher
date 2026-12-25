@@ -165,6 +165,7 @@ public final class DataHub {
     public static final class Music {
         public String lyricLine = "";
         public String title = "", artist = "", album = "";
+        public android.graphics.Bitmap artwork;
         public long durationMs;
         public boolean playing;
         public long trackStartMs;   // for progress estimation
@@ -236,6 +237,7 @@ public final class DataHub {
         public int temp = Integer.MIN_VALUE;
         public int tempMax = Integer.MIN_VALUE, tempMin = Integer.MIN_VALUE;
         public String windDir = "", windPower = "";
+        public final String[] forecasts = {"", "", ""}, conditions = {"", "", ""};
         public String reportTime = "";    // 接口给的数据时间
         public long updatedMs;            // 本地取到的时刻（开机计时）
         public long fetchedAtMs;          // 本地取到的时刻（墙钟，跨重启判过期）
@@ -268,6 +270,7 @@ public final class DataHub {
             tempMin = Integer.MIN_VALUE;
             windDir = "";
             windPower = "";
+            for (int i=0;i<3;i++) { forecasts[i]=""; conditions[i]=""; }
             reportTime = "";
             updatedMs = 0;
             fetchedAtMs = 0;
@@ -324,6 +327,7 @@ public final class DataHub {
     /** v2.8.0：上一次仲裁出来的音源（SourceConst.App ordinal）。三键按它分发。 */
     private int curSource = 4;
     public final Car car = new Car();
+    public final SpeedTrend motion = new SpeedTrend();
     public final Conn conn = new Conn();
     public final Weather weather = new Weather();
 
@@ -363,8 +367,20 @@ public final class DataHub {
             new java.util.HashMap<Integer, Integer>();
     private int anaviTotal;
 
+    private final PowerampClient poweramp;
+    public boolean powerampSelected(){return now==poweramp.slot;}
+    private void chooseMusic(){
+        // Do not report local playback as a Bluetooth connection.
+        Music car=curSource==SourceClient.SRC_RADIO?radioSlot:
+                curSource==SourceClient.SRC_USB_MUSIC?usbSlot:music;
+        boolean useLocal=poweramp.available() && car!=radioSlot &&
+                (poweramp.slot.playing || (!car.playing && (now==poweramp.slot||!car.hasData())));
+        now=useLocal?poweramp.slot:car;
+    }
+
     private DataHub(Context c) {
         ctx = c.getApplicationContext();
+        poweramp=new PowerampClient(ctx,this);
         prefs = new Prefs(ctx);
     }
 
@@ -377,6 +393,7 @@ public final class DataHub {
         if (started) return;
         started = true;
         VehicleProvider.AppCtx.set(ctx);
+        poweramp.start();
 
         naviReceiver = new ANaviReceiver(this);
         a2dpReceiver = new A2dpMusicReceiver(this);
@@ -642,6 +659,9 @@ public final class DataHub {
             }
         }
 
+        Music previous=now;
+        chooseMusic();
+        if(previous!=now)notifyMusic();
         if (sourceClient == null) return;
         int src = sourceClient.current();
         if (src < 0) return;              // 读失败：保持原状，不要乱切
@@ -649,18 +669,8 @@ public final class DataHub {
 
         Music before = now;
         curSource = src;
-        switch (src) {
-            case SourceClient.SRC_RADIO:
-                now = radioSlot;
-                if (radioClient != null) radioClient.refresh();
-                break;
-            case SourceClient.SRC_USB_MUSIC:
-                now = usbSlot;
-                break;
-            default:
-                now = music;
-                break;
-        }
+        if(src==SourceClient.SRC_RADIO && radioClient!=null)radioClient.refresh();
+        chooseMusic();
         fl().log("SRC", "音源 -> " + SourceClient.name(src)
                 + (before != now ? "（视图已切换）" : ""));
         if (before != now) notifyMusic();
@@ -766,6 +776,7 @@ public final class DataHub {
 
     /** v2.8.0：进度条跳转，按当前音源分发。FM 没有进度，忽略。 */
     public void seekTo(long posMs) {
+        if(powerampSelected()){poweramp.command(PowerampClient.SEEK,posMs);return;}
         if (curSource == SourceClient.SRC_RADIO) return;
         if (curSource == SourceClient.SRC_USB_MUSIC) {
             if (usbClient != null) usbClient.seek(posMs);
@@ -1084,6 +1095,7 @@ public final class DataHub {
     }
 
     public void musicPlay() {
+        if(powerampSelected()){poweramp.command(PowerampClient.PLAY,0);return;}
         fl().log("BTM", "指令 play, binder=" + (btMusic != null ? "已连接" : "未连接"));
         if (btMusic == null) return;
         try {
@@ -1094,6 +1106,7 @@ public final class DataHub {
     }
 
     public void musicPause() {
+        if(powerampSelected()){poweramp.command(PowerampClient.PAUSE,0);return;}
         fl().log("BTM", "指令 pause, binder=" + (btMusic != null ? "已连接" : "未连接"));
         if (btMusic == null) return;
         try {
@@ -1104,6 +1117,7 @@ public final class DataHub {
     }
 
     public void musicPrev() {
+        if(powerampSelected()){poweramp.command(PowerampClient.PREVIOUS,0);return;}
         if (curSource == SourceClient.SRC_RADIO) {
             fl().log("RADIO", "指令 prev, binder=" + (radioClient != null ? "已连接" : "未连接"));
             if (radioClient != null) radioClient.prev();
@@ -1124,6 +1138,7 @@ public final class DataHub {
     }
 
     public void musicNext() {
+        if(powerampSelected()){poweramp.command(PowerampClient.NEXT,0);return;}
         if (curSource == SourceClient.SRC_RADIO) {
             fl().log("RADIO", "指令 next, binder=" + (radioClient != null ? "已连接" : "未连接"));
             if (radioClient != null) radioClient.next();
@@ -1144,6 +1159,7 @@ public final class DataHub {
     }
 
     public void musicPlayPause() {
+        if(powerampSelected()){poweramp.command(PowerampClient.TOGGLE,0);return;}
         if (curSource == SourceClient.SRC_RADIO) {
             if (radioClient == null) return;
             if (radioPlaying) {
@@ -1171,6 +1187,8 @@ public final class DataHub {
     public void stop() {
         if (!started) return;
         started = false;
+        poweramp.stop();
+        chooseMusic();
         main.removeCallbacks(btRetryTask);
         main.removeCallbacks(healthTick);
         /* v2.8.0：注销多音源回调，否则服务端会一直往死掉的 stub 推 */
@@ -1242,6 +1260,7 @@ public final class DataHub {
     /** Unmute + one full UI refresh pass (call from onResume). */
     public void notifyAllUi() {
         uiMuted = false;
+        poweramp.requestPosition();
         notifyNav();
         notifyMusic();
         notifyCar();
@@ -1249,7 +1268,7 @@ public final class DataHub {
     }
 
     void notifyNav() { if (uiMuted) return; main.post(new Runnable() { public void run() { if (uiMuted) return; for (NavListener l : navLs) try { l.onNav(); } catch (Throwable ignored) { } } }); }
-    void notifyMusic() { if (uiMuted) return; main.post(new Runnable() { public void run() { if (uiMuted) return; for (MusicListener l : musicLs) try { l.onMusic(); } catch (Throwable ignored) { } } }); }
+    void notifyMusic() { chooseMusic(); if (uiMuted) return; main.post(new Runnable() { public void run() { if (uiMuted) return; for (MusicListener l : musicLs) try { l.onMusic(); } catch (Throwable ignored) { } } }); }
     void notifyCar() { if (uiMuted) return; main.post(new Runnable() { public void run() { if (uiMuted) return; for (CarListener l : carLs) try { l.onCar(); } catch (Throwable ignored) { } } }); }
     public void notifyCarPublic() { notifyCar(); }
     public void notifyConn() { if (uiMuted) return; main.post(new Runnable() { public void run() { if (uiMuted) return; for (ConnListener l : connLs) try { l.onConn(); } catch (Throwable ignored) { } } }); }
@@ -1450,6 +1469,7 @@ public final class DataHub {
             guide.cameraType = camType;
             guide.cameraSpeed = camSpeed;
             guide.curSpeed = curSpeed;
+            motion.sample(SpeedTrend.GUIDE, curSpeed, SystemClock.elapsedRealtime());
             guide.direction = direction;
             guide.routeAllDis = routeAllDis;
             guide.routeAllTime = routeAllTime;

@@ -514,6 +514,21 @@ public final class WeatherProvider {
                 w.windDir = "";
                 w.windPower = "";
 
+                for (int day=0;day<3;day++) {
+                    w.forecasts[day]=""; w.conditions[day]="";
+                    JSONObject item=arr.optJSONObject(day);
+                    JSONArray list=item==null?null:item.optJSONArray("forecast_data");
+                    if(list==null) continue;
+                    for(int j=0;j<list.length();j++){
+                        JSONObject f=list.optJSONObject(j);
+                        if(f==null||f.optInt("daynight",0)!=0)continue;
+                        int low=parseInt(f.optString("min_temp"),Integer.MIN_VALUE);
+                        int high=parseInt(f.optString("max_temp"),Integer.MIN_VALUE);
+                        if(low!=Integer.MIN_VALUE&&high!=Integer.MIN_VALUE)w.forecasts[day]=low+"° / "+high+"°";
+                        w.conditions[day]=f.optString("weather_name");
+                        break;
+                    }
+                }
                 JSONArray fc = today.optJSONArray("forecast_data");
                 if (fc != null) {
                     // daynight 0 = 白天，1 = 夜间；取白天那条的风向与温度区间
@@ -604,6 +619,7 @@ public final class WeatherProvider {
                 o.put("text", w.text);
                 o.put("code", w.code);
                 o.put("temp", w.temp);
+                for(int j=0;j<3;j++){o.put("fc"+j,w.forecasts[j]);o.put("wc"+j,w.conditions[j]);}
                 o.put("tmax", w.tempMax);
                 o.put("tmin", w.tempMin);
                 o.put("wind", w.windDir);
@@ -627,6 +643,7 @@ public final class WeatherProvider {
                 w.text = o.optString("text");
                 w.code = o.optInt("code", -1);
                 w.temp = o.optInt("temp", Integer.MIN_VALUE);
+                for(int j=0;j<3;j++){w.forecasts[j]=o.optString("fc"+j);w.conditions[j]=o.optString("wc"+j);}
                 w.tempMax = o.optInt("tmax", Integer.MIN_VALUE);
                 w.tempMin = o.optInt("tmin", Integer.MIN_VALUE);
                 w.windDir = o.optString("wind");

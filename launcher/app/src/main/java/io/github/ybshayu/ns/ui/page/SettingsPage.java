@@ -21,17 +21,13 @@ import io.github.ybshayu.ns.data.Prefs;
 import io.github.ybshayu.ns.data.WeatherCities;
 import io.github.ybshayu.ns.diag.FlightLog;
 import io.github.ybshayu.ns.ui.Palette;
+import io.github.ybshayu.ns.ui.IconPaths;
 import io.github.ybshayu.ns.ui.Ui;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 
-/**
- * 设置页（规范 §9）。
- *
- * 左栏：桌面开关 / 天气 / 飞行日志 / 原车系统设置入口。
- * 右栏：颜色自定义——10 个槽位 × 27 色板，默认全 0 即规范原样。
- */
+/** 常用设置放在首屏，其余分区各自保留滚动位置。 */
 public class SettingsPage extends Page {
 
     public interface Listener {
@@ -88,7 +84,7 @@ public class SettingsPage extends Page {
     };
 
     private static final int SW_SIZE = 40;
-    private static final int SW_COLS = 6;
+    private static final int SW_COLS = 7;
 
     private final View[][] dotGrid = new View[SECTIONS.length][2];
     private final TextView[][] curLabel = new TextView[SECTIONS.length][2];
@@ -103,63 +99,82 @@ public class SettingsPage extends Page {
     private TextView healthAmap, healthWeather, healthNet, healthGps, healthLog;
     private final Runnable healthRefresh = new Runnable() {
         public void run() {
-            if (isShown()) refreshHealth();
+            if (activeSection == 3 && isShown()) refreshHealth();
             postDelayed(this, 2000);
         }
     };
 
+    private final View[] tabs = new View[6];
+    private final View[] sections = new View[6];
+    private int activeSection = -1;
+
+    private void select(int index) {
+        if (activeSection == index) return;
+        activeSection = index;
+        for (int i=0; i<tabs.length; i++) {
+            boolean current = i == index;
+            tabs[i].setSelected(current);
+            tabs[i].setBackground(Ui.glass(16f, current ? 0xff286ad0 : 0, 0));
+            sections[i].setVisibility(current ? VISIBLE : GONE);
+        }
+        if (index == 3) refreshHealth();
+    }
+
+    private LinearLayout section(Context c, FrameLayout parent, int index) {
+        ScrollView scroller = new ScrollView(c);
+        scroller.setOverScrollMode(OVER_SCROLL_NEVER);
+        scroller.setVerticalScrollBarEnabled(false);
+        LinearLayout col = Ui.col(c);
+        scroller.addView(col, new ScrollView.LayoutParams(-1, -2));
+        sections[index] = scroller;
+        parent.addView(scroller,new FrameLayout.LayoutParams(-1,-1));
+        return col;
+    }
+
     public SettingsPage(Context c) {
-        super(c, "设置", "桌面设置 · 系统设置走原车应用");
-
+        super(c, "设置", "");
         LinearLayout wrap = Ui.row(c);
-        body.addView(wrap, Ui.lp(LayoutParams.MATCH_PARENT, 0, 1f));
-
-        /* ================= 左栏 ================= */
-        ScrollView ls = new ScrollView(c);
-        ls.setVerticalScrollBarEnabled(false);
-        ls.setOverScrollMode(OVER_SCROLL_NEVER);
-        LinearLayout left = Ui.col(c);
-        /* v2.5.2：底部留呼吸位，否则最后一行（天气）滚到底仍贴着 Dock。 */
-        left.setPadding(0, 0, 0, 18);
-        ls.addView(left, new LinearLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        wrap.addView(ls, Ui.lpm(0, LayoutParams.MATCH_PARENT, 1f, 0, 0, 8, 0));
-
-        /* 桌面开关 */
-        FrameLayout p1 = panel(c);
-        LinearLayout c1 = Ui.col(c);
-        p1.addView(c1, new FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        left.addView(p1, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-
-        c1.addView(panelTitle(c, "桌面"));
-        /* v2.5.2：删掉「红绿灯倒计时」与「昼夜自动切换」两个空壳开关 ——
-         * 前者的 apply() 是 `case 0: break`，后者同样空实现，点了只会弹「已保存」。
-         * 红绿灯本来就跟着广播走；昼夜自动由车灯/时段驱动，且壁纸页已有「自动/白天/夜间」
-         * 三档（优先级最高），再放一个开关就是两处控制同一件事。 */
-        c1.addView(rowToggle(c, 0, "导航时压暗壁纸", "导航中降低壁纸亮度"),
-                Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        c1.addView(rowToggle(c, 1, "卡片页显示导航信息", "导航条 · 红绿灯 · 车道 · 路况 · 电子眼"),
-                Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        c1.addView(rowToggle(c, 2, "信息页显示导航信息", "同上，只影响信息页"),
-                Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        /* v1.0.2 第 6 项：锁定当前主页。开启后左右滑动不再切换主页；
-         * 副文字实时显示当前主页样式，用户仍可从设置里的入口主动更换。 */
-        c1.addView(lockRow(c), Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        c1.addView(link(c, "场景助手", "上车欢迎 · 下班回家…", 1));
-        c1.addView(link(c, "壁纸", "昼夜双槽 · U 盘导入", 2));
+        body.addView(wrap, Ui.lp(-1, 0, 1f));
+        FrameLayout sidebar = panel(c);
+        wrap.addView(sidebar, Ui.lpm(294, -1, 0, 0, 0, 16, 0));
+        LinearLayout nav = Ui.col(c);
+        sidebar.addView(nav, new FrameLayout.LayoutParams(-1,-1));
+        TextView title = Ui.text(c, "设置", 30, Palette.TX, true);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setPadding(18,0,0,0);
+        nav.addView(title, Ui.lpm(-1,66,0,0,0,0,10));
+        String[] labels = {"桌面", "系统", "配色", "系统自检", "运行日志", "关于"};
+        String[] icons = {IconPaths.HOUSE, IconPaths.GEAR, IconPaths.SLIDERS,
+                IconPaths.PULSE, IconPaths.FOLDER, IconPaths.SHIELD};
+        for (int i=0; i<labels.length; i++) {
+            final int index=i;
+            LinearLayout tab=Ui.row(c);
+            tab.setGravity(Gravity.CENTER_VERTICAL);
+            tab.addView(Ui.icon(c,icons[i],28,Palette.TX), Ui.lpm(28,28,0,18,0,18,0));
+            tab.addView(Ui.text(c,labels[i],22,Palette.TX,true));
+            tab.setOnClickListener(new OnClickListener(){
+                public void onClick(View v){select(index);}
+            });
+            tabs[i]=tab;
+            nav.addView(tab, Ui.lpm(-1,70,0,0,0,0,6));
+        }
+        FrameLayout main = panel(c);
+        main.setPadding(28,20,28,20);
+        wrap.addView(main,Ui.lp(0,-1,1f));
+        LinearLayout c1 = section(c, main, 0);
+        c1.addView(panelTitle(c, "桌面设置"), Ui.lpm(-1,48,0,8,0,0,4));
+        c1.addView(link(c, "屏幕模式", "日常桌面、全景座舱、极简封面", 3));
+        c1.addView(link(c, "壁纸", "更换昼夜壁纸或从 U 盘导入", 2));
         c1.addView(weatherRow(c));
+        c1.addView(lockRow(c));
+        c1.addView(rowToggle(c, 0, "导航时压暗壁纸", "导航运行时降低背景亮度"));
+        c1.addView(link(c, "场景助手", "设置自动操作", 1));
 
         /* 飞行日志 */
-        FrameLayout p2 = panel(c);
-        LinearLayout c2 = Ui.col(c);
-        p2.addView(c2, new FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        left.addView(p2, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 14, 0, 0));
-
-        c2.addView(panelTitle(c, "飞行日志"));
+        LinearLayout c2 = section(c, main, 4);
+        c2.addView(panelTitle(c, "运行日志"));
         final FlightLog fl = FlightLog.get(c.getApplicationContext());
-        final TextView logBtn = Ui.text(c, "", 14, Palette.TX, true);
+        final TextView logBtn = Ui.text(c, "", 20, Palette.TX, true);
         logBtn.setBackground(Ui.chip());
         logBtn.setPadding(18, 11, 18, 11);
         logBtn.setGravity(Gravity.CENTER);
@@ -184,7 +199,7 @@ public class SettingsPage extends Page {
 
         LinearLayout logRow = Ui.row(c);
         logRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView clean = Ui.text(c, "立即清理全部日志", 13, Palette.TX, false);
+        TextView clean = Ui.text(c, "立即清理全部日志", 18, Palette.TX, false);
         clean.setBackground(Ui.glass(12f, 0x0FFFFFFF, 0x28FFFFFF));
         clean.setPadding(14, 8, 14, 8);
         clean.setOnClickListener(new OnClickListener() {
@@ -194,14 +209,14 @@ public class SettingsPage extends Page {
             }
         });
         logRow.addView(clean);
-        TextView logHint = Ui.text(c, "默认关闭，排查问题时再打开", 11, Palette.TX, false);
-        logHint.setAlpha(0.45f);
+        TextView logHint = Ui.text(c, "默认关闭，排查问题时再打开", 16, Palette.TX, false);
+        logHint.setAlpha(0.75f);
         logRow.addView(logHint, Ui.lpm(0, LayoutParams.WRAP_CONTENT, 1f, 14, 0, 0, 0));
         c2.addView(logRow, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 10, 0, 0));
 
         TextView logPath = Ui.text(c, "日志位置：U 盘 / nisalog / log-<日期>.txt（14 天自动清理）",
-                11, Palette.TX, false);
-        logPath.setAlpha(0.4f);
+                16, Palette.TX, false);
+        logPath.setAlpha(0.75f);
         logPath.setLineSpacing(0, 1.5f);
         c2.addView(logPath, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 8, 0, 0));
 
@@ -209,12 +224,7 @@ public class SettingsPage extends Page {
          * 车机上没有 adb、没有 logcat，哪个功能坏了只能靠猜。这一屏把桌面依赖的
          * 6 个车机服务 + 高德 + 天气 + 网络 + 定位 + 日志一次列清，
          * 打叉的那一行就是断掉的那条链路。 */
-        FrameLayout pHealth = panel(c);
-        LinearLayout cH = Ui.col(c);
-        pHealth.addView(cH, new FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        left.addView(pHealth, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 14, 0, 0));
-
+        LinearLayout cH = section(c, main, 3);
         cH.addView(panelTitle(c, "系统自检"));
         healthBinder = new TextView[Health.BINDERS.length];
         for (int i = 0; i < Health.BINDERS.length; i++) {
@@ -227,8 +237,8 @@ public class SettingsPage extends Page {
         healthLog = healthRow(c, cH, "飞行日志");
 
         TextView healthHint = Ui.text(c, "每 30 秒自动巡检，服务重启后会自动重连",
-                11, Palette.TX2, false);
-        healthHint.setAlpha(0.45f);
+                16, Palette.TX2, false);
+        healthHint.setAlpha(0.75f);
         cH.addView(healthHint, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
                 0, 0, 10, 0, 0));
 
@@ -236,31 +246,21 @@ public class SettingsPage extends Page {
         postDelayed(healthRefresh, 2000);
 
         /* 原车系统设置 */
-        FrameLayout p3 = panel(c);
-        LinearLayout c3 = Ui.col(c);
-        p3.addView(c3, new FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        left.addView(p3, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 14, 0, 0));
-
-        c3.addView(panelTitle(c, "系统设置（原车）"));
-        c3.addView(sys(c, "WLAN / 热点", "Wi-Fi 列表 · TCU 热点", Settings.ACTION_WIFI_SETTINGS));
-        c3.addView(sys(c, "蓝牙", "配对 · 连接/断开", Settings.ACTION_BLUETOOTH_SETTINGS));
-        c3.addView(sys(c, "显示", "亮度 · 自动背光 · 壁纸", Settings.ACTION_DISPLAY_SETTINGS));
-        c3.addView(sys(c, "声音", "5 种音量 · 随速音量", Settings.ACTION_SOUND_SETTINGS));
-        c3.addView(sys(c, "时间", "GPS 自动对时", Settings.ACTION_DATE_SETTINGS));
+        LinearLayout c3 = section(c, main, 1);
+        c3.addView(panelTitle(c, "系统设置"), Ui.lpm(-1,48,0,8,0,0,4));
+        c3.addView(sys(c, "Wi-Fi", "查看可用网络", Settings.ACTION_WIFI_SETTINGS));
+        c3.addView(sys(c, "蓝牙", "管理已配对设备", Settings.ACTION_BLUETOOTH_SETTINGS));
+        c3.addView(sys(c, "显示", "调整亮度和背光", Settings.ACTION_DISPLAY_SETTINGS));
+        c3.addView(sys(c, "声音", "调整系统音量", Settings.ACTION_SOUND_SETTINGS));
+        c3.addView(sys(c, "时间", "调整日期和时间", Settings.ACTION_DATE_SETTINGS));
         c3.addView(sys(c, "行车视频", "需免责确认", null));
 
         /* 关于 / 更新记录（v2.0.2）：版本号 + APK 内置 CHANGELOG */
-        FrameLayout p4 = panel(c);
-        LinearLayout c4 = Ui.col(c);
-        p4.addView(c4, new FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        left.addView(p4, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 14, 0, 0));
-
+        LinearLayout c4 = section(c, main, 5);
         c4.addView(panelTitle(c, "关于"));
-        c4.addView(prow(c, "版本", "v" + appVersionName() + " (" + appVersionCode() + ")",
-                Palette.TX), Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        TextView history = Ui.text(c, "查看更新记录", 14, Palette.TX, true);
+        c4.addView(Ui.text(c, "NiSA Launcher   v" + appVersionName(), 26, Palette.TX, true),
+                Ui.lpm(-1, -2, 0, 0, 36, 0, 24));
+        TextView history = Ui.text(c, "查看更新记录", 20, Palette.TX, true);
         history.setBackground(Ui.chip());
         history.setPadding(18, 11, 18, 11);
         history.setGravity(Gravity.CENTER);
@@ -270,29 +270,14 @@ public class SettingsPage extends Page {
             }
         });
         c4.addView(history, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 10, 0, 0));
-        TextView historyHint = Ui.text(c, "更新记录已打包在 APK 内，离线可看",
-                11, Palette.TX, false);
-        historyHint.setAlpha(0.45f);
-        c4.addView(historyHint, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-
-        /* ================= 右栏：颜色自定义 ================= */
-        ScrollView rs = new ScrollView(c);
-        rs.setVerticalScrollBarEnabled(false);
-        rs.setOverScrollMode(OVER_SCROLL_NEVER);
-        LinearLayout right = Ui.col(c);
-        /* v2.5.2：右栏同样留底部呼吸位（色块多时滚到底不贴 Dock）。 */
-        right.setPadding(0, 0, 0, 18);
-        rs.addView(right, new LinearLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        wrap.addView(rs, Ui.lpm(0, LayoutParams.MATCH_PARENT, 1.15f, 8, 0, 0, 0));
-
+        LinearLayout right = section(c, main, 2);
         LinearLayout titleRow = Ui.row(c);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        titleRow.addView(Ui.text(c, "颜色自定义", 17, Palette.TX, true));
+        titleRow.addView(Ui.text(c, "颜色自定义", 22, Palette.TX, true));
         titleRow.addView(Ui.spacer(c));
         /* v2.5.8：整组恢复默认。原来只有每个色块里的「默认」小点，只能一格一格点回来；
          * 而且被删掉的两组（页面文字/首页文字）在 prefs 里还留着值，没有这个按钮就再也清不掉。 */
-        TextView resetAll = Ui.text(c, "恢复默认", 12, Palette.TX, false);
+        TextView resetAll = Ui.text(c, "恢复默认", 17, Palette.TX, false);
         resetAll.setBackground(Ui.glass(11f, 0x1AFFFFFF, 0x33FFFFFF));
         resetAll.setPadding(14, 7, 14, 7);
         resetAll.setOnClickListener(new OnClickListener() {
@@ -302,20 +287,15 @@ public class SettingsPage extends Page {
         });
         titleRow.addView(resetAll);
         right.addView(titleRow, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 0, 0, 4));
-        TextView colorHint = Ui.text(c, "点色块立即生效；右上「恢复默认」清空全部自定义。"
-                + "白天黑夜都看不清时，优先试 白 / 黄 / 天蓝。", 11, Palette.TX, false);
-        colorHint.setAlpha(0.5f);
-        colorHint.setLineSpacing(0, 1.5f);
-        right.addView(colorHint, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 0, 0, 10));
-
         for (int s = 0; s < SECTIONS.length; s++) {
             right.addView(colorSection(c, s), Ui.lpm(LayoutParams.MATCH_PARENT,
                     LayoutParams.WRAP_CONTENT, 0, 0, s == 0 ? 0 : 12, 0, 0));
         }
+        select(0);
     }
 
     private static String logLabel(FlightLog fl) {
-        return "飞行日志：" + (fl.isLogEnabled() ? "开" : "关");
+        return fl.isLogEnabled() ? "关闭日志记录" : "开启日志记录";
     }
 
     /* ---------- 颜色分组 ---------- */
@@ -328,10 +308,10 @@ public class SettingsPage extends Page {
 
         LinearLayout head = Ui.row(c);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(Ui.text(c, SECTION_NAMES[s], 14, Palette.TX, true));
+        head.addView(Ui.text(c, SECTION_NAMES[s], 20, Palette.TX, true));
         head.addView(Ui.spacer(c));
-        TextView hint = Ui.text(c, SECTION_HINTS[s], 11, Palette.TX, false);
-        hint.setAlpha(0.4f);
+        TextView hint = Ui.text(c, SECTION_HINTS[s], 16, Palette.TX, false);
+        hint.setAlpha(0.75f);
         head.addView(hint);
         col.addView(head, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
@@ -342,9 +322,9 @@ public class SettingsPage extends Page {
 
             LinearLayout lab = Ui.row(c);
             lab.setGravity(Gravity.CENTER_VERTICAL);
-            lab.addView(Ui.text(c, night == 0 ? "昼间" : "夜间", 12, Palette.TX, true));
-            curLabel[s][night] = Ui.text(c, "默认", 11, Palette.TX, false);
-            curLabel[s][night].setAlpha(0.55f);
+            lab.addView(Ui.text(c, night == 0 ? "昼间" : "夜间", 18, Palette.TX, true));
+            curLabel[s][night] = Ui.text(c, "默认", 16, Palette.TX, false);
+            curLabel[s][night].setAlpha(0.75f);
             lab.addView(curLabel[s][night], Ui.lpm(LayoutParams.WRAP_CONTENT,
                     LayoutParams.WRAP_CONTENT, 0, 8, 0, 0, 0));
             column.addView(lab, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
@@ -416,7 +396,7 @@ public class SettingsPage extends Page {
 
         View dot = new View(c);
         android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-        d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        d.setCornerRadius(11f);
         if (idx == 0) {
             d.setColor(0x33888888);
             d.setStroke(active ? 4 : 2, 0xFF888888);
@@ -455,12 +435,17 @@ public class SettingsPage extends Page {
     private View rowToggle(Context c, final int which, String key, String desc) {
         LinearLayout r = Ui.row(c);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(2, 11, 2, 11);
+        r.setPadding(10, 9, 10, 9);
+        r.setMinimumHeight(84);
+        android.graphics.drawable.StateListDrawable press = new android.graphics.drawable.StateListDrawable();
+        press.addState(new int[]{android.R.attr.state_pressed}, Ui.glass(14f, 0x24ffffff, 0));
+        press.addState(new int[0], Ui.glass(14f, 0, 0));
+        r.setBackground(press);
 
         LinearLayout texts = Ui.col(c);
-        texts.addView(Ui.text(c, key, 14, Palette.TX, false));
-        TextView d = Ui.text(c, desc, 11, Palette.TX, false);
-        d.setAlpha(0.4f);
+        texts.addView(Ui.text(c, key, 21, Palette.TX, true));
+        TextView d = Ui.text(c, desc, 16, Palette.TX, false);
+        d.setAlpha(0.75f);
         texts.addView(d, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 0, 0, 2, 0, 0));
         r.addView(texts, Ui.lp(0, LayoutParams.WRAP_CONTENT, 1f));
 
@@ -472,6 +457,9 @@ public class SettingsPage extends Page {
             }
         });
         r.addView(switches[which], Ui.lp(46, 26));
+        r.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { switches[which].performClick(); }
+        });
 
         FrameLayout box = Ui.frame(c);
         box.addView(r, new FrameLayout.LayoutParams(
@@ -486,12 +474,17 @@ public class SettingsPage extends Page {
     private View lockRow(Context c) {
         LinearLayout r = Ui.row(c);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(2, 11, 2, 11);
+        r.setPadding(10, 9, 10, 9);
+        r.setMinimumHeight(84);
+        android.graphics.drawable.StateListDrawable press = new android.graphics.drawable.StateListDrawable();
+        press.addState(new int[]{android.R.attr.state_pressed}, Ui.glass(14f, 0x24ffffff, 0));
+        press.addState(new int[]{}, Ui.glass(14f, 0, 0));
+        r.setBackground(press);
 
         LinearLayout texts = Ui.col(c);
-        texts.addView(Ui.text(c, "锁定当前主页", 14, Palette.TX, false));
-        lockDesc = Ui.text(c, "", 11, Palette.TX, false);
-        lockDesc.setAlpha(0.4f);
+        texts.addView(Ui.text(c, "锁定当前主页", 21, Palette.TX, true));
+        lockDesc = Ui.text(c, "", 16, Palette.TX, false);
+        lockDesc.setAlpha(0.75f);
         texts.addView(lockDesc, Ui.lpm(LayoutParams.WRAP_CONTENT,
                 LayoutParams.WRAP_CONTENT, 0, 0, 2, 0, 0));
         r.addView(texts, Ui.lp(0, LayoutParams.WRAP_CONTENT, 1f));
@@ -504,6 +497,9 @@ public class SettingsPage extends Page {
             }
         });
         r.addView(switches[3], Ui.lp(46, 26));
+        r.setOnClickListener(new OnClickListener() {
+            public void onClick(View v) { switches[3].performClick(); }
+        });
 
         FrameLayout box = Ui.frame(c);
         box.addView(r, new FrameLayout.LayoutParams(
@@ -518,8 +514,8 @@ public class SettingsPage extends Page {
     public void refreshHomeLock(int homePageIndex) {
         if (prefs != null) setToggleState(switches[3], prefs.getHomeLock());
         if (lockDesc != null) {
-            lockDesc.setText("当前：" + (homePageIndex == 0 ? "卡片式"
-                    : homePageIndex == 1 ? "信息式" : "极简模式"));
+            lockDesc.setText("当前：" + (homePageIndex == 0 ? "日常桌面"
+                    : homePageIndex == 1 ? "全景座舱" : "极简封面"));
         }
     }
 
@@ -557,7 +553,12 @@ public class SettingsPage extends Page {
     private View weatherRow(Context c) {
         LinearLayout r = Ui.row(c);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(2, 11, 2, 11);
+        r.setPadding(10, 9, 10, 9);
+        r.setMinimumHeight(84);
+        android.graphics.drawable.StateListDrawable press = new android.graphics.drawable.StateListDrawable();
+        press.addState(new int[]{android.R.attr.state_pressed}, Ui.glass(14f, 0x24ffffff, 0));
+        press.addState(new int[]{}, Ui.glass(14f, 0, 0));
+        r.setBackground(press);
         r.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
                 showCityPicker();
@@ -565,15 +566,17 @@ public class SettingsPage extends Page {
         });
 
         LinearLayout texts = Ui.col(c);
-        texts.addView(Ui.text(c, "天气", 14, Palette.TX, false));
-        weaDesc = Ui.text(c, "自动定位", 11, Palette.TX, false);
-        weaDesc.setAlpha(0.4f);
+        texts.addView(Ui.text(c, "天气城市", 21, Palette.TX, true));
+        weaDesc = Ui.text(c, "自动定位", 16, Palette.TX, false);
+        weaDesc.setSingleLine(true);
+        weaDesc.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        weaDesc.setAlpha(0.75f);
         texts.addView(weaDesc, Ui.lpm(LayoutParams.WRAP_CONTENT,
                 LayoutParams.WRAP_CONTENT, 0, 0, 2, 0, 0));
         r.addView(texts, Ui.lp(0, LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView arrow = Ui.text(c, "›", 18, Palette.TX, false);
-        arrow.setAlpha(0.35f);
+        TextView arrow = Ui.text(c, "›", 32, Palette.TX, true);
+        arrow.setAlpha(0.7f);
         r.addView(arrow);
 
         FrameLayout box = Ui.frame(c);
@@ -599,7 +602,7 @@ public class SettingsPage extends Page {
         final Context c = getContext();
         FrameLayout scrim = Ui.frame(c);
         scrim.setBackgroundColor(0xE6080B12);
-        scrim.setPadding(30, 30, 30, 30 + DOCK_SPACE);
+        scrim.setPadding(30, 76, 30, 30);
         scrim.setClickable(true);
 
         LinearLayout col = Ui.col(c);
@@ -609,14 +612,14 @@ public class SettingsPage extends Page {
         LinearLayout head = Ui.row(c);
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.addView(Ui.text(c, "天气城市", 20, Palette.TX, true));
-        TextView hint = Ui.text(c, "高德天气 · 不用 key · 默认自动定位（GPS / 网络）",
-                11, Palette.TX, false);
-        hint.setAlpha(0.45f);
+        TextView hint = Ui.text(c, "自动定位或选择城市",
+                16, Palette.TX, false);
+        hint.setAlpha(0.75f);
         head.addView(hint, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
                 0, 12, 0, 0, 0));
         head.addView(Ui.spacer(c));
 
-        TextView refresh = Ui.text(c, "立即刷新", 14, Palette.TX, true);
+        TextView refresh = Ui.text(c, "立即刷新", 20, Palette.TX, true);
         refresh.setBackground(Ui.glass(13f, 0x3D4DA3FF, Palette.ACC));
         refresh.setPadding(20, 10, 20, 10);
         refresh.setOnClickListener(new OnClickListener() {
@@ -627,7 +630,7 @@ public class SettingsPage extends Page {
         head.addView(refresh);
 
         /* 车机是定向流量（只有白名单应用能上网），天气不通时先跑这个看断在哪一层 */
-        TextView diag = Ui.text(c, "网络诊断", 14, Palette.TX, false);
+        TextView diag = Ui.text(c, "网络诊断", 21, Palette.TX, true);
         diag.setBackground(Ui.glass(12f, 0x0FFFFFFF, 0x28FFFFFF));
         diag.setPadding(18, 10, 18, 10);
         diag.setOnClickListener(new OnClickListener() {
@@ -638,7 +641,7 @@ public class SettingsPage extends Page {
         head.addView(diag, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
                 0, 12, 0, 0, 0));
 
-        TextView close = Ui.text(c, "关闭", 14, Palette.TX, false);
+        TextView close = Ui.text(c, "关闭", 21, Palette.TX, true);
         close.setBackground(Ui.glass(12f, 0x0FFFFFFF, 0x28FFFFFF));
         close.setPadding(18, 10, 18, 10);
         close.setOnClickListener(new OnClickListener() {
@@ -731,13 +734,13 @@ public class SettingsPage extends Page {
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.addView(Ui.text(c, "更新记录", 20, Palette.TX, true));
         TextView ver = Ui.text(c, "v" + appVersionName() + " (" + appVersionCode() + ")",
-                12, Palette.TX, false);
-        ver.setAlpha(0.55f);
+                17, Palette.TX, false);
+        ver.setAlpha(0.75f);
         head.addView(ver, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
                 0, 12, 0, 0, 0));
         head.addView(Ui.spacer(c));
 
-        TextView close = Ui.text(c, "关闭", 14, Palette.TX, false);
+        TextView close = Ui.text(c, "关闭", 21, Palette.TX, true);
         close.setBackground(Ui.glass(12f, 0x0FFFFFFF, 0x28FFFFFF));
         close.setPadding(18, 10, 18, 10);
         close.setOnClickListener(new OnClickListener() {
@@ -750,7 +753,7 @@ public class SettingsPage extends Page {
 
         ScrollView sv = new ScrollView(c);
         sv.setVerticalScrollBarEnabled(false);
-        TextView text = Ui.text(c, readChangelog(), 13, Palette.TX, false);
+        TextView text = Ui.text(c, readChangelog(), 18, Palette.TX, false);
         text.setLineSpacing(0, 1.45f);
         sv.addView(text, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
@@ -865,7 +868,7 @@ public class SettingsPage extends Page {
     }
 
     private View cityChip(final Context c, final String[] item) {
-        final TextView t = Ui.text(c, item[0], 14, Palette.TX, false);
+        final TextView t = Ui.text(c, item[0], 21, Palette.TX, true);
         t.setGravity(Gravity.CENTER);
         t.setTag(item);
         t.setOnClickListener(new OnClickListener() {
@@ -914,20 +917,25 @@ public class SettingsPage extends Page {
     private View link(Context c, String key, String desc, final int which) {
         LinearLayout r = Ui.row(c);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(2, 11, 2, 11);
+        r.setPadding(10, 9, 10, 9);
+        r.setMinimumHeight(84);
+        android.graphics.drawable.StateListDrawable press = new android.graphics.drawable.StateListDrawable();
+        press.addState(new int[]{android.R.attr.state_pressed}, Ui.glass(14f, 0x24ffffff, 0));
+        press.addState(new int[]{}, Ui.glass(14f, 0, 0));
+        r.setBackground(press);
         r.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
                 if (listener != null) listener.onOpenPage(which);
             }
         });
         LinearLayout texts = Ui.col(c);
-        texts.addView(Ui.text(c, key, 14, Palette.TX, false));
-        TextView d = Ui.text(c, desc, 11, Palette.TX, false);
-        d.setAlpha(0.4f);
+        texts.addView(Ui.text(c, key, 21, Palette.TX, true));
+        TextView d = Ui.text(c, desc, 16, Palette.TX, false);
+        d.setAlpha(0.75f);
         texts.addView(d, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 0, 0, 2, 0, 0));
         r.addView(texts, Ui.lp(0, LayoutParams.WRAP_CONTENT, 1f));
-        TextView arrow = Ui.text(c, "›", 18, Palette.TX, false);
-        arrow.setAlpha(0.35f);
+        TextView arrow = Ui.text(c, "›", 32, Palette.TX, true);
+        arrow.setAlpha(0.7f);
         r.addView(arrow);
 
         FrameLayout box = Ui.frame(c);
@@ -945,9 +953,9 @@ public class SettingsPage extends Page {
     private TextView healthRow(Context c, LinearLayout parent, String key) {
         LinearLayout row = Ui.row(c);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView k = Ui.text(c, key, 13, Palette.TX, false);
+        TextView k = Ui.text(c, key, 18, Palette.TX, false);
         k.setAlpha(0.85f);
-        TextView v = Ui.text(c, "--", 13, Palette.TX2, true);
+        TextView v = Ui.text(c, "--", 17, Palette.TX2, true);
         row.addView(k, Ui.lpm(0, LayoutParams.WRAP_CONTENT, 1f, 0, 0, 12, 0));
         row.addView(v);
         parent.addView(row, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
@@ -1029,7 +1037,12 @@ public class SettingsPage extends Page {
     private View sys(Context c, String key, String desc, final String action) {
         LinearLayout r = Ui.row(c);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(2, 11, 2, 11);
+        r.setPadding(10, 9, 10, 9);
+        r.setMinimumHeight(84);
+        android.graphics.drawable.StateListDrawable press = new android.graphics.drawable.StateListDrawable();
+        press.addState(new int[]{android.R.attr.state_pressed}, Ui.glass(14f, 0x24ffffff, 0));
+        press.addState(new int[]{}, Ui.glass(14f, 0, 0));
+        r.setBackground(press);
         r.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
                 if (action == null) {
@@ -1046,13 +1059,13 @@ public class SettingsPage extends Page {
             }
         });
         LinearLayout texts = Ui.col(c);
-        texts.addView(Ui.text(c, key, 14, Palette.TX, false));
-        TextView d = Ui.text(c, desc, 11, Palette.TX, false);
-        d.setAlpha(0.4f);
+        texts.addView(Ui.text(c, key, 21, Palette.TX, true));
+        TextView d = Ui.text(c, desc, 16, Palette.TX, false);
+        d.setAlpha(0.75f);
         texts.addView(d, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 0, 0, 2, 0, 0));
         r.addView(texts, Ui.lp(0, LayoutParams.WRAP_CONTENT, 1f));
-        TextView arrow = Ui.text(c, "›", 18, Palette.TX, false);
-        arrow.setAlpha(0.35f);
+        TextView arrow = Ui.text(c, "›", 32, Palette.TX, true);
+        arrow.setAlpha(0.7f);
         r.addView(arrow);
 
         FrameLayout box = Ui.frame(c);
@@ -1065,6 +1078,21 @@ public class SettingsPage extends Page {
     }
 
     /** 离开页面时收起浮层（城市选择 / 网络诊断）。 */
+    public boolean hasOverlay() {
+        return changelogOverlay!=null || diagOverlay!=null || cityOverlay!=null && cityOverlay.getVisibility()==VISIBLE;
+    }
+
+    public boolean closeTop() {
+        if (!hasOverlay()) return false;
+        if (changelogOverlay!=null) dismissChangelog();
+        else if (diagOverlay!=null) {
+            ViewGroup p=(ViewGroup)diagOverlay.getParent();
+            if (p!=null) p.removeView(diagOverlay);
+            diagOverlay=null;
+        } else cityOverlay.setVisibility(GONE);
+        return true;
+    }
+
     public void dismissOverlays() {
         dismissChangelog();
         if (cityOverlay != null) cityOverlay.setVisibility(GONE);
@@ -1082,8 +1110,6 @@ public class SettingsPage extends Page {
     public void bind(Prefs p) {
         prefs = p;
         setToggleState(switches[0], p.getNavDim());
-        setToggleState(switches[1], p.getNavInfoOn(0));
-        setToggleState(switches[2], p.getNavInfoOn(1));
         setToggleState(switches[3], p.getHomeLock());
         refreshSwatches();
         refreshCityChips();

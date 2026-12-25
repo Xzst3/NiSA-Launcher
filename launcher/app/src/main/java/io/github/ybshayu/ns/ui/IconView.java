@@ -9,6 +9,9 @@ import android.view.View;
 public class IconView extends View {
 
     private final Path path = new Path();
+    private final Path scaled = new Path();
+    private final android.graphics.Matrix matrix = new android.graphics.Matrix();
+    private boolean recalc = true;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float vw, vh, strokeW;
 
@@ -31,6 +34,7 @@ public class IconView extends View {
         this.vw = viewW;
         this.vh = viewH;
         this.strokeW = stroke;
+        recalc = true;
         invalidate();
     }
 
@@ -45,14 +49,25 @@ public class IconView extends View {
     }
 
     @Override
+    protected void onSizeChanged(int w,int h,int oldw,int oldh) {
+        super.onSizeChanged(w,h,oldw,oldh);
+        recalc = true;
+    }
+
+    @Override
     protected void onDraw(Canvas canvas) {
         if (vw <= 0 || vh <= 0) return;
-        float s = Math.min(getWidth() / vw, getHeight() / vh);
+        if (recalc) {
+            float s = Math.min(getWidth()/vw, getHeight()/vh);
+            matrix.setScale(2*s,2*s);
+            matrix.postTranslate(getWidth()-vw*s,getHeight()-vh*s);
+            path.transform(matrix,scaled);
+            paint.setStrokeWidth(strokeW*2*s);
+            recalc=false;
+        }
         canvas.save();
-        canvas.translate((getWidth() - vw * s) / 2f, (getHeight() - vh * s) / 2f);
-        canvas.scale(s, s);
-        paint.setStrokeWidth(strokeW);
-        canvas.drawPath(path, paint);
+        canvas.scale(.5f,.5f);
+        canvas.drawPath(scaled,paint);
         canvas.restore();
     }
 }

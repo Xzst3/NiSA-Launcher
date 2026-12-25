@@ -59,8 +59,10 @@ public final class VehicleProvider {
         hub.fl().log("VEH", "VEHICLE 注册=" + registered);
         client.setCallback(new VehicleClient.Callback() {
             @Override
-            public void onVehicleData(VehicleClient.VehicleData d) {
-                copyFrom(d);
+            public void onVehicleData(VehicleClient.VehicleData d, boolean freshSpeed) {
+                if (freshSpeed) hub.motion.sample(SpeedTrend.VEHICLE, d.speed,
+                        android.os.SystemClock.elapsedRealtime());
+                copyFrom(d, freshSpeed);
             }
         });
         pollOnce();
@@ -77,7 +79,7 @@ public final class VehicleProvider {
     private long lastLogMileage = Long.MIN_VALUE;
     private long lastVehLogAt;
 
-    private void copyFrom(VehicleClient.VehicleData d) {
+    private void copyFrom(VehicleClient.VehicleData d, boolean freshSpeed) {
         DataHub.Car c = hub.car;
         synchronized (c) {
             // v3.2.1: value log - proves whether the car delivers
@@ -96,7 +98,7 @@ public final class VehicleProvider {
                         + " 驻车=" + d.parkState + " ACC=" + d.acc
                         + " 里程=" + d.totalMileage);
             }
-            if (d.speed >= 0) {
+            if (freshSpeed && d.speed >= 0) {
                 c.speed = d.speed;
                 lastCbMs = android.os.SystemClock.elapsedRealtime();
             }
@@ -151,7 +153,10 @@ public final class VehicleProvider {
                 // (0911: mixing both made the readout jump around).
                 if (android.os.SystemClock.elapsedRealtime() - lastCbMs > 5000) {
                     int sp = client.getSpeed();
-                    if (sp >= 0) c.speed = sp;
+                    if (sp >= 0) {
+                        c.speed = sp;
+                        hub.motion.sample(SpeedTrend.POLL, sp, android.os.SystemClock.elapsedRealtime());
+                    }
                 }
                 boolean[] doors = client.getDoorState();
                 if (doors != null && doors.length >= 5) c.doors = doors;

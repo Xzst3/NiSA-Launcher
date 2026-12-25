@@ -1,145 +1,62 @@
-<div align="center">
+# NiSA 桌面 · 别克昂科拉个人版
 
-# NiSA 桌面
+我自己的车是 **别克昂科拉（Buick Encore）**，车机运行 **Android 4.4.4（API 19）**。这版桌面是我为这台车机改的。项目基于 [ybshayu/NiSA-Launcher](https://github.com/ybshayu/NiSA-Launcher) 二次开发，保留原项目的车机服务接口，重新设计了三个横屏桌面。
 
-**为老车机而生的车机桌面 —— 474 KB，无 Gradle、无 AndroidX、无第三方依赖**
+我希望平时上车能直接看到车速和正在播放的歌，打开导航只需点一下常用应用。停车时可以切到极简封面，换成自己喜欢的壁纸。
 
-适配 HSAE NTDA3 平台车机（Android 4.4.3 / API 19 / armeabi-v7a / 1920×1080）的社区版 Launcher。
-一颗 `HomeActivity` 同时注册 `HOME` 与 `LAUNCHER`，整个应用就是一棵手写 View 树。
+**当前版本 v1.1.3** · [更新记录](CHANGELOG.md) · [上游项目原版说明](https://github.com/ybshayu/NiSA-Launcher/blob/be62bac6099f571ca30eeb346156203a7e7ab831/README.md)
 
-[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Android%204.4.3%20(API%2019)-green.svg)](#)
-[![Size](https://img.shields.io/badge/APK-474KB-orange.svg)](#)
-[![Deps](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#)
+## 适合哪些车机
 
-</div>
+| 项目 | 适配情况 |
+| --- | --- |
+| 自用车型 | 别克昂科拉，Android 4.4.4 横屏车机。不同年份和改装主机的硬件接口可能不同。 |
+| 系统版本 | 最低安装版本为 Android 4.1（API 16），目标版本为 Android 4.4（API 19）。Android 4.0 不在支持范围内。 |
+| 屏幕 | 按横屏可用空间排版。布局测试覆盖 800×480、1024×600、1280×720、1920×1080 等十种尺寸。 |
+| 其他安卓车机 | 可先试用桌面、应用列表、壁纸和音乐组件。原车数据能否显示取决于主机提供的服务和权限，单凭车型或安卓版本无法判断。 |
+| 验证范围 | 已在雷电 3.127（Android 5.1.1，1920×1080）检查界面和 Poweramp 联动。Android 4.4.4 实车上的车速、油量、里程、原车音源和状态栏行为仍需验证。 |
 
----
+上游项目面向 HSAE NTDA3 平台。本分支沿用了相关接口，尚未验证昂科拉各款主机是否提供兼容服务。
 
-## 三套主页，每套都放得下一整块屏幕的信息
+## 三个桌面
 
-**左滑右滑，三种完全不同的信息密度** —— 不是换壁纸换配色，是三套从零设计的布局。
-下面每张图都是真实运行时的"满配"状态：导航、车道、红绿灯、电子眼、音乐、歌词、天气全部同时在场。
+左右滑动切换桌面，也可以从屏幕顶部下拉，在控制中心点 **屏幕模式**。
 
-### 卡片式 —— 全家福一屏看完
+| 模式 | 主要内容 |
+| --- | --- |
+| 日常桌面 | 左侧显示车速和白色车模，中间控制音乐，右侧显示天气或日历。底部是常用应用。 |
+| 全景座舱 | 放大车速和车模，应用栏移到左侧。右侧保留天气和音乐，收到有效数据时可显示油量和里程。 |
+| 极简封面 | 时间和日期位置固定，壁纸缓慢移动。轻点封面显示或收起底栏，长按打开桌面外观。 |
 
-| <img src="docs/screenshots/home-cards-full.jpg" width="88%" /> |
-|---|
-| 导航悬浮卡（红灯 36 秒倒计时 + 左转 180m + 剩余 8.6km + 电子眼 340m 限速 60）叠在 5 车道推荐（蓝底白箭头 = 推荐第 3 道）与彩色路况条上；底部三卡 = 天气（9° 晴 南风 4-5 级）· 音乐（《夜空中最亮的星》曲名/进度/播放控制）· 应用快捷；顶栏时钟/日期/城市/导航中/WiFi/热点/蓝牙全量常驻 |
+## 常用操作
 
-### 信息页 —— 大时钟坐镇，导航要素环绕
+- **状态栏**　日常桌面和全景座舱左上角的时间可以点开桌面外观。点右上角的图标区打开控制中心。Wi-Fi、蓝牙的连接开关与状态图标的显示开关相互独立。
+- **切到其他应用**　NiSA 只在自己的窗口内隐藏系统状态栏。进入导航、音乐等外部应用后，NiSA 顶栏随桌面一起隐藏，系统栏是否可见由当前应用和车机系统决定。
+- **应用栏**　在桌面外观中选择五格或六格。第一格固定为「应用」，其余位置使用车机安装的真实应用图标。长按可替换、移动或移除，点空位添加。三个桌面分别记住排列。
+- **应用列表**　按行从左上角排列。可以搜索名称，筛选常用、下载或系统应用。长按可设为常用或隐藏，点「整理」可调整顺序、找回隐藏应用。
+- **外观**　每个桌面独立保存浅色或深色样式和四档磨砂强度。点按选档，也可以滑动后松手生效。玻璃使用缩小的壁纸采样并缓存绘制结果。
+- **导航**　把已安装的导航应用放进应用栏，点图标直接进入导航。首页不内嵌地图。
 
-| <img src="docs/screenshots/home-info-full.jpg" width="88%" /> |
-|---|
-| 左上大时钟 + 天气（温度/风向/更新时间）；沿用同一套导航悬浮卡与车道面板布局；底部音乐条：曲名/歌手《逃跑计划》+ 当前行歌词"能否听清" + 上一首/播放/下一首 + 回家/公司快捷，导航中顶栏挂绿色「导航中」徽标 |
+## 车速和音乐从哪里来
 
-### 极简模式 —— 车模与导航各得其所
+[车速逻辑](launcher/app/src/main/java/io/github/ybshayu/ns/data/SpeedTrend.java) 优先使用车辆服务和诊断数据，缺少有效数据时再尝试 GPS 或导航广播。连续 2.6 秒没有有效样本时显示占位符。两侧线条根据车速变化表现加减速，红色表示速度下降，无法据此判断刹车踏板状态或实际动能回收。
 
-| <img src="docs/screenshots/home-minim-full.jpg" width="88%" /> |
-|---|
-| 三张全高竖卡：左卡 = 导航（左转 180 米后 + 5 车道推荐 + 红灯 35 秒 + 限速 60/实速 45/电子眼 340m + 剩余 8.6km 与路况条）；车模住在**弹性空档**里——车道/红绿灯/限速面板弹出时空档自动收缩、车模让位，**布局结构上不可能重叠**；右卡 = 蓝牙/USB/FM 三音源音乐面板 |
+[Poweramp 适配](launcher/app/src/main/java/io/github/ybshayu/ns/data/PowerampClient.java) 通过 [Poweramp 公开接口](https://github.com/maxmpz/powerampapi/tree/master/poweramp_api_lib) 接收曲目、歌手、专辑封面和播放进度。在 Poweramp build 709 上验证过播放中启动桌面和切歌后更新。封面由播放器提供。原车蓝牙、USB 和收音机仍依赖兼容的车机服务。
 
-**夜呢？** 极简页整页换暗色皮肤，车模换成**亮尾灯版**，跟车灯信号自动走：
+## 从源码构建
 
-| <img src="docs/screenshots/home-minim-night.jpg" width="88%" /> |
-|---|
-| 夜间极简导航中：暗色纸底 + 尾灯亮起的车模 + 同一套满配导航卡 |
-
-## 壁纸页：昼夜两套预设 + 自己的图片
-
-顶栏相框图标进入。**昼间/夜间各一份壁纸槽**，互不打架：
-
-| 预设渐变（昼 3 款 / 夜 2 款） | 内置文件选择器 |
-|---|---|
-| <img src="docs/screenshots/wallpaper-presets.jpg" width="88%" /> | ![](docs/screenshots/wallpaper-picker.jpg) |
-| 点缩略图设为昼间，长按设为夜间；右上角「恢复默认」一键回退 | 自动扫描 U 盘/车机，150 张图缩略图直出；相册/相机/下载/存储根目录四个入口；多选后「加入壁纸列表」批量导入 |
-| **我的图片**：导入本地化（存车机内部存储，拔 U 盘不影响）+ 缩略图 LRU 缓存 + 右上角 × 删除 | |
-
-## 它到底特别在哪
-
-### 1. 纯手写，一颗 APK 打天下
-- **0 依赖**：API 19 + Dalvik 装不上 AndroidX / Gradle，于是 aapt2 → javac → d8 → zipalign → apksigner 一条 Gradle-free 构建链全部手搓（见 `tools/build_apk.ps1`）
-- **~474 KB** 的完整桌面：三主页 + 导航卡 + 音乐三音源 + 天气 + 壁纸管理 + 应用管理 + 设置
-- `ScalingRoot` 把 1280×720 设计空间等比缩放到实屏（1920×1080 恰好 1.5×），一套代码多种分辨率
-
-### 2. 图标运行时绘制，84 种车道状态零位图
-车道箭头 / 环岛 / 罗盘 / 天气 / 转向图标全部运行时绘制——
-`LanePainter`（84 种车道状态参数化拼装）、`RoundaboutPainter`（三点定圆拟合）、`Vec`（path→位图）三个绘制器取代位图槽位，
-颜色随昼夜主题实时变，整个应用只保留 117 张必要的 PNG。
-
-### 3. 音乐三音源仲裁
-蓝牙 A2DP + USB 音乐 + FM 收音三路并存：歌名/歌手/进度/上一下一曲三槽同时持有，
-按音源优先级仲裁显示，切源不串台——歌词逐行刷新（见上面信息页与卡片页截图）。
-
-### 4. 导航数据全部来自真实协议
-解析高德车机版**标准协议广播**（10001 引导 / 13012 车道 / 13011 路况与电子眼 / 60073 红绿灯），
-与高德车机版的交互只依赖其公开协议；车机服务经平台公开 binder 服务名互操作。
-**不包含、不分发任何厂商 SDK 或固件文件**（详见 [NOTICE](NOTICE)）。
-
-`tools/demo_broadcast.py` 把这套协议做成了演示注入器——22 个场景（转向/环岛/车道/红灯/电子眼/路况/巡航/音乐）
-adb 一条命令注入，**不连车机也能看到完整导航 UI**：
-
-```bash
-python tools/demo_broadcast.py 全要素    # 中文场景名直接可用
-```
-
-### 5. 设置也有面子
-
-| 颜色自定义 |
-|---|
-| <img src="docs/screenshots/settings-colors.jpg" width="88%" /> |
-| 10 槽位 × 27 色板，昼/夜两套独立配置；桌面开关（导航时压暗壁纸 / 卡片页·信息页显示导航信息）+ 飞行日志 + 天气城市，全在这一页 |
-
-### 6. 功能细到你想不到
-| | |
-|---|---|
-| **天气** | 高德官网免 key 接口：GPS/IP 定位 → 逆地理 → 实时天气 + 风力，30 分钟自动刷新 |
-| **昼夜切换** | 车灯信号(ILL)优先 → 设置轮询 → 时间兜底，顶栏太阳/月亮一键翻转 |
-| **应用页** | PackageManager 动态查询 + 安装/卸载/更新广播实时同步 + 长按卸载 + 搜索过滤 |
-| **保活** | 前台服务防低内存车机 LMK 杀桌面；后台数据层照收，回前台全量刷新 |
-| **飞行日志** | 可开关，写 /sdcard/nisalog/，14 天自动清理，U 盘可读 |
-| **防误触** | 应用卡内滑动选应用不翻页；滑到尽头继续同向滑才翻页——两个动作不打架 |
-
-动态壁纸使用和验证见 [动态壁纸说明](docs/dynamic-wallpaper.md)。本次基于 GitHub v1.0.2 / c3a98c1 整合。
-
-## 构建
+使用 Windows、JDK 17、Android SDK Platform 19 和 Build Tools 30.0.3。把 `JAVA_HOME` 和 `ANDROID_SDK` 分别指向 JDK 和 SDK 根目录。在仓库根目录运行下列命令。
 
 ```cmd
 build.cmd
 ```
 
-- 需要 Android SDK（build-tools **30.0.3**、platforms/**android-19**）与 JDK 8+（JDK 17 可用），
-  路径用 `-SDKPath` / `-JDKPath` 参数或 `ANDROID_SDK` / `JAVA_HOME` 环境变量传入
-- 首次构建自动生成 debug 签名密钥（`launcher\keystore\`，**不入库**）；平台密钥用 `-KeyDir` 指定
-- 产物：`launcher\build\out\NisaLauncher_v<版本>.apk`
+构建脚本直接调用 Android SDK 工具，无需 Android Studio 或 Gradle。首次构建会在 `launcher\keystore\` 生成本地调试签名，版本化安装包输出到 `launcher\build\out\`。覆盖安装需使用同一签名，请保留自己的密钥。构建脚本默认保留历史版本。
 
-## 目录
+[布局测试](launcher/app/src/test/java/io/github/ybshayu/ns/ui/home/CockpitLayoutTest.java) 和 [车速测试](launcher/app/src/test/java/io/github/ybshayu/ns/data/SpeedTrendTest.java) 可直接在主机 JDK 上运行，不需要连接车辆。
 
-```
-├── launcher/            工程本体(app/src/main/{java,res})
-├── docs/screenshots/    README 截图
-├── tools/               Gradle-free 构建链 + 演示数据注入器(demo_broadcast.py)
-├── build.cmd / build.ps1 / release.ps1   一键构建与发布
-├── CHANGELOG.md         更新记录
-├── LICENSE              GPL-3.0
-└── NOTICE               声明文件
-```
+## 致谢与许可
 
-## 兼容性
+感谢 [NiSA Launcher](https://github.com/ybshayu/NiSA-Launcher) 的原作者。玻璃边缘和封面动效参考 [Aerial Lite](https://github.com/pengchujin/aerial-tv/tree/main/lite)，应用搜索与管理参考 [Lawnchair](https://github.com/LawnchairLauncher/docs/blob/main/help/core-features/search.md) 和 [Fossify Launcher](https://github.com/FossifyOrg/Launcher)。
 
-| 项目 | 说明 |
-|---|---|
-| 目标平台 | HSAE NTDA3 车机（Android 4.4.3，API 19，armeabi-v7a，1920×1080） |
-| 竖屏手机 | 可装可跑，UI 强制横屏 |
-| 其它车机 | 理论上 Android 4.1+ 可跑，车机相关功能（车灯信号/车辆数据/空调）依赖对应平台服务 |
-
-## 免责声明
-
-本项目仅供学习与个人研究使用，按"现状"提供，不含任何保修。请勿在驾驶中操作或调试；
-因安装、使用本软件造成的任何车辆功能异常或损失由使用者自行承担。本项目为非官方社区
-作品，与东风日产、HSAE、高德等公司无任何隶属或合作关系；NISSAN、QASHQAI、逍客及相关
-商标归其权利人所有，项目中出现仅用于描述设备兼容性。
-
-## 许可证
-
-[GPL-3.0](LICENSE)
+本项目为个人改版，与别克、通用汽车及相关厂商无隶属或合作关系。请在停车时安装和调试。代码沿用 [GPL-3.0](LICENSE)，保留[原项目声明](NOTICE)。字体及图标许可见 [Inter OFL](launcher/app/src/main/assets/cockpit/Inter-OFL.txt) 和 [Material 许可](launcher/app/src/main/assets/cockpit/Material-LICENSE.txt)。第三方壁纸、商标和其他媒体的权利归各自权利人所有。

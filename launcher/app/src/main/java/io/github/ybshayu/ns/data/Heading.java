@@ -35,9 +35,19 @@ public final class Heading {
                 lm = null;
                 return;
             }
+            final SpeedTrend motion = DataHub.get(c).motion;
             listener = new LocationListener() {
                 public void onLocationChanged(Location l) {
-                    if (l != null && l.hasBearing()) bearing = l.getBearing();
+                    if (l == null) return;
+                    if (l.hasBearing()) bearing = l.getBearing();
+                    if (l.hasSpeed()) {
+                        long now = android.os.SystemClock.elapsedRealtime();
+                        long fix = android.os.Build.VERSION.SDK_INT >= 17
+                                ? l.getElapsedRealtimeNanos() / 1000000L : now;
+                        if (now >= fix && now - fix < 2600L) {
+                            motion.sample(SpeedTrend.GPS, l.getSpeed() * 3.6f, fix);
+                        }
+                    }
                 }
 
                 public void onStatusChanged(String p, int s, Bundle b) {

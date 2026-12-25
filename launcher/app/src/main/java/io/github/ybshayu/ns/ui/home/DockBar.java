@@ -21,7 +21,7 @@ import io.github.ybshayu.ns.ui.Ui;
  * Dock（规范 §7）。
  *
  * 左 = 首页圆环 + 导航/应用/壁纸/设置；中 = 专辑图 + 歌名·歌手 + 歌词行 + 三键控制；
- * 右 = 回家 / 公司 pill（**必须保留**）。顶部一条细进度线。
+ * 内页保留媒体操作，目的地交给导航应用。
  *
  * v1.6.0：Dock 常驻（内页也显示），所以加了"当前页高亮"——点过哪个入口，
  * 那个图标就变强调色，用户随时知道自己在哪一页。高亮由 Activity 的 showPage 驱动。
@@ -45,7 +45,6 @@ public class DockBar extends FrameLayout {
     private final View progressFill;
     private final FrameLayout progressTrack;
     private final View musicGroup;
-    private final TextView musicHint;
 
     private Listener listener;
     private boolean playing;
@@ -77,7 +76,7 @@ public class DockBar extends FrameLayout {
         song.setEllipsize(android.text.TextUtils.TruncateAt.END);
         mt.addView(song);
         artist = Ui.text(c, "", 11, Palette.TX, false);
-        artist.setAlpha(0.55f);
+        artist.setVisibility(GONE);
         artist.setSingleLine(true);
         artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
         mt.addView(artist, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 2, 0, 0));
@@ -128,23 +127,6 @@ public class DockBar extends FrameLayout {
         ((LinearLayout) musicGroup).addView(next, Ui.lpm(24, 24, 0, 12, 0, 0, 0));
         row.addView(musicGroup, Ui.lp(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
 
-        musicHint = Ui.text(c, "", 12, Palette.TX, false);
-        musicHint.setAlpha(0.45f);
-        musicHint.setVisibility(GONE);
-        row.addView(musicHint, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 0, 8, 0, 0, 0));
-
-        /* ---- 回家 / 公司 ---- */
-        row.addView(pill(c, IconPaths.HOUSE, "回家", new OnClickListener() {
-            public void onClick(View v) {
-                if (listener != null) listener.onGoHome();
-            }
-        }), Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 0, 10, 0, 0, 0));
-        row.addView(pill(c, IconPaths.CASE, "公司", new OnClickListener() {
-            public void onClick(View v) {
-                if (listener != null) listener.onGoCompany();
-            }
-        }), Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 0, 10, 0, 0, 0));
-
         /* ---- 顶部进度线 ---- */
         progressTrack = Ui.frame(c);
         progressTrack.setBackgroundColor(0x1AFFFFFF);
@@ -163,18 +145,6 @@ public class DockBar extends FrameLayout {
 
     private float lastX;
 
-    private View pill(Context c, String icon, String label, OnClickListener l) {
-        LinearLayout box = Ui.row(c);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setBackground(Ui.glass(12f, 0x14FFFFFF, 0x12FFFFFF));
-        box.setPadding(15, 9, 15, 9);
-        box.setOnClickListener(l);
-        box.addView(Ui.icon(c, icon, 16, Palette.TX), Ui.lp(16, 16));
-        TextView t = Ui.text(c, label, 14, Palette.TX, false);
-        box.addView(t, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 0, 7, 0, 0, 0));
-        return box;
-    }
-
     public void setListener(Listener l) {
         listener = l;
     }
@@ -192,6 +162,7 @@ public class DockBar extends FrameLayout {
         playing = isPlaying;
         song.setText(t);
         artist.setText(a);
+        artist.setVisibility(a.length()==0 ? GONE : VISIBLE);
         playIcon.setPath(isPlaying ? IconPaths.PAUSE : IconPaths.PLAY,
                 IconPaths.VB, IconPaths.VB, isPlaying ? IconPaths.STROKE : 0f);
         playIcon.setFillMode(!isPlaying);
@@ -218,11 +189,9 @@ public class DockBar extends FrameLayout {
         progressFill.setLayoutParams(p);
     }
 
-    /** 蓝牙音乐未连接时的提示。 */
     public void setMusicConnected(boolean connected) {
         musicGroup.setVisibility(connected ? VISIBLE : GONE);
-        musicHint.setVisibility(connected ? GONE : VISIBLE);
-        musicHint.setText("手机蓝牙连接后播放音乐");
+        if (!connected) progressTrack.setVisibility(GONE);
     }
 
     /** 记下点击位置用于进度跳转。 */

@@ -8,7 +8,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
@@ -26,7 +25,7 @@ import io.github.ybshayu.ns.data.WallpaperMedia;
 import io.github.ybshayu.ns.ui.IconPaths;
 import io.github.ybshayu.ns.ui.Palette;
 import io.github.ybshayu.ns.ui.Ui;
-import io.github.ybshayu.ns.ui.WallpaperView;
+import io.github.ybshayu.ns.data.BuiltinWallpaper;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -43,7 +42,7 @@ import java.util.concurrent.Executors;
 /**
  * 壁纸页（规范 §5/§9）。
  *
- * - 昼夜双槽：预设渐变（昼 3 / 夜 2）+ 用户图片；点=设昼间，长按=设夜间
+ * - 昼夜双槽：内置壁纸与用户图片；点=设昼间，长按=设夜间
  * - 每槽独立「恢复默认」按钮
  * - 「我的图片」网格 + 「添加壁纸」打开**内置文件选择器**（逐层浏览，不自动递归扫描）
  * - 缩略图 LRU 缓存 + 双线程解码，U 盘插拔自动清缓存
@@ -52,6 +51,7 @@ import java.util.concurrent.Executors;
 public class WallpaperPage extends Page {
 
     public interface Listener {
+        void onCoverPicked(String path);
         void onWallpaperChanged();
         void onModeChanged(int mode);
         void toast(String msg);
@@ -72,9 +72,9 @@ public class WallpaperPage extends Page {
     private final LinearLayout mineGrid;
     private final LinearLayout dynamicGrid;
     private final ScrollView libraryScroll;
-    private final View dynamicPanel;
+    private final TextView libraryHint;
     private final LinearLayout modeRow;
-    private final TextView daySlotName, nightSlotName;
+    private TextView confirmButton;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private Listener listener;
@@ -87,8 +87,12 @@ public class WallpaperPage extends Page {
     private File pickerDir;
     private final List<String> picked = new ArrayList<String>();
     private TextView pickedCount;
-    private long lastSlotResetAt;
+    private int targetSlot = -1;
     private boolean pickerDynamic;
+    private boolean coverPick;
+    public void pickCover() {
+        if (!importing) { showPicker(false); coverPick = true; confirmButton.setText("设为封面"); }
+    }
     private boolean importing;
 
     /* v1.9.24：自动扫描（U 盘 + 车机）的取消令牌；切到手动目录时作废旧扫描结果 */
@@ -120,133 +124,48 @@ public class WallpaperPage extends Page {
         sv.addView(slots, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        LinearLayout imports = Ui.row(c);
-        String[] importLabels = {"＋ 添加静态壁纸", "＋ 添加动态壁纸"};
-        for (int index = 0; index < importLabels.length; index++) {
-            final boolean dynamic = index == 1;
-            TextView entry = Ui.text(c, importLabels[index], 15, Palette.TX, true);
-            entry.setGravity(Gravity.CENTER);
-            entry.setPadding(16, 14, 16, 14);
-            entry.setMinHeight(52);
-            entry.setBackground(Ui.glass(13f, dynamic ? 0x334DA3FF : 0x1AFFFFFF, dynamic ? Palette.ACC : 0x33FFFFFF));
-            entry.setOnClickListener(new OnClickListener() {
-                public void onClick(View view) {
-                    showPicker(dynamic);
-                }
-            });
-            imports.addView(entry, Ui.lpm(0, LayoutParams.WRAP_CONTENT, 1f, index == 0 ? 0 : 14, 0, 0, 0));
-        }
-        slots.addView(imports, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 0, 0, 14));
-
-        /* ---- 壁纸模式 ---- */
-        FrameLayout mp = panel(c);
-        LinearLayout mc = Ui.col(c);
-        mp.addView(mc, new FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        mc.addView(panelTitle(c, "壁纸模式"));
+        LinearLayout header = Ui.row(c);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(Ui.text(c, "桌面壁纸", 32, Palette.TX, true));
+        header.addView(Ui.spacer(c));
         modeRow = Ui.row(c);
-        mc.addView(modeRow, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 10, 0, 0));
-        slots.addView(mp, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        modeRow.setBackground(Ui.glass(19f, 0x4A071423, 0x26FFFFFF));
+        modeRow.setPadding(5, 5, 5, 5);
+        header.addView(modeRow, Ui.lp(436, 60));
+        slots.addView(header, Ui.lp(LayoutParams.MATCH_PARENT, 72));
 
-        /* ---- 昼间槽 ---- */
-        FrameLayout dp = panel(c);
-        LinearLayout dc = Ui.col(c);
-        dp.addView(dc, new FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        LinearLayout dHead = Ui.row(c);
-        dHead.setGravity(Gravity.CENTER_VERTICAL);
-        dHead.addView(panelTitle(c, "昼间壁纸"));
-        dHead.addView(Ui.spacer(c));
-        daySlotName = Ui.text(c, "", 11, Palette.TX, false);
-        daySlotName.setAlpha(0.5f);
-        dHead.addView(daySlotName, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 0, 0, 0, 10, 0));
-        dHead.addView(resetBtn(c, false));
-        dc.addView(dHead, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        LinearLayout cards = Ui.row(c);
         dayThumbs = Ui.row(c);
-        dc.addView(dayThumbs, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 10, 0, 0));
-        slots.addView(dp, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 14, 0, 0));
-
-        /* ---- 夜间槽 ---- */
-        FrameLayout np = panel(c);
-        LinearLayout nc = Ui.col(c);
-        np.addView(nc, new FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        LinearLayout nHead = Ui.row(c);
-        nHead.setGravity(Gravity.CENTER_VERTICAL);
-        nHead.addView(panelTitle(c, "夜间壁纸"));
-        nHead.addView(Ui.spacer(c));
-        nightSlotName = Ui.text(c, "", 11, Palette.TX, false);
-        nightSlotName.setAlpha(0.5f);
-        nHead.addView(nightSlotName, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 0, 0, 0, 10, 0));
-        nHead.addView(resetBtn(c, true));
-        nc.addView(nHead, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         nightThumbs = Ui.row(c);
-        nc.addView(nightThumbs, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 10, 0, 0));
-        slots.addView(np, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 14, 0, 0));
+        cards.addView(dayThumbs, Ui.lp(0, LayoutParams.MATCH_PARENT, 1f));
+        cards.addView(nightThumbs, Ui.lpm(0, LayoutParams.MATCH_PARENT, 1f, 18, 0, 0, 0));
+        slots.addView(cards, Ui.lpm(LayoutParams.MATCH_PARENT, 334, 0, 0, 14, 0, 20));
 
-        /* ---- 我的图片 ---- */
-        FrameLayout ip = panel(c);
-        LinearLayout ic = Ui.col(c);
-        ip.addView(ic, new FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        /* v2.7.2：「＋ 添加」从面板末尾提到标题行右侧 —— 原来要滚到「我的图片」最底部才看得到。 */
-        LinearLayout mineHead = Ui.row(c);
-        mineHead.setGravity(Gravity.CENTER_VERTICAL);
-        mineHead.addView(panelTitle(c, "静态壁纸"));
-        mineHead.addView(Ui.spacer(c));
-        TextView add = Ui.text(c, "＋ 添加静态壁纸", 13, Palette.TX, true);
-        add.setBackground(Ui.glass(11f, 0x1AFFFFFF, 0x33FFFFFF));
-        add.setPadding(15, 8, 15, 8);
-        add.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) {
-                showPicker();
-            }
-        });
-        mineHead.addView(add);
-        ic.addView(mineHead, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-
+        FrameLayout library = panel(c);
+        LinearLayout content = Ui.col(c);
+        library.addView(content, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        LinearLayout actions = Ui.row(c);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout label = Ui.col(c);
+        label.addView(Ui.text(c, "我的壁纸", 24, Palette.TX, true));
+        libraryHint = Ui.text(c, "", 17, 0xD4DCEBFF, false);
+        label.addView(libraryHint, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 6, 0, 0));
+        actions.addView(label, Ui.lp(0, LayoutParams.WRAP_CONTENT, 1f));
+        for (int i = 0; i < 2; i++) {
+            final boolean dynamic = i == 1;
+            TextView add = action(c, dynamic ? "＋ 动态壁纸" : "＋ 静态壁纸", dynamic ? 0x22FFFFFF : 0xFF2873D1);
+            add.setOnClickListener(new OnClickListener() {
+                public void onClick(View view) { showPicker(dynamic); }
+            });
+            actions.addView(add, Ui.lpm(186, 60, 0, 14, 0, 0, 0));
+        }
+        content.addView(actions);
         mineGrid = Ui.col(c);
-        ic.addView(mineGrid, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 10, 0, 0));
-
-        TextView hint = Ui.text(c, "点缩略图设为昼间，长按设为夜间，右上角 × 删除。"
-                + "导入后存车机内部存储，拔 U 盘不影响。", 11, Palette.TX, false);
-        hint.setAlpha(0.45f);
-        hint.setLineSpacing(0, 1.5f);
-        ic.addView(hint, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 8, 0, 0));
-        slots.addView(ip, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 14, 0, 0));
-
-        FrameLayout videos = panel(c);
-        dynamicPanel = videos;
-        LinearLayout videoContent = Ui.col(c);
-        videos.addView(videoContent, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        LinearLayout videoHead = Ui.row(c);
-        videoHead.setGravity(Gravity.CENTER_VERTICAL);
-        videoHead.addView(panelTitle(c, "动态壁纸 · 自动循环"));
-        videoHead.addView(Ui.spacer(c));
-        TextView addVideo = Ui.text(c, "＋ 添加动态壁纸", 13, Palette.TX, true);
-        addVideo.setBackground(Ui.glass(11f, 0x334DA3FF, Palette.ACC));
-        addVideo.setPadding(15, 10, 15, 10);
-        addVideo.setMinHeight(48);
-        addVideo.setOnClickListener(new OnClickListener() {
-            public void onClick(View view) {
-                showPicker(true);
-            }
-        });
-        videoHead.addView(addVideo);
-        videoContent.addView(videoHead);
-        TextView videoHint = Ui.text(c, "支持 H.264 MP4 和可识别的实况 JPG。横屏、最高 1280×720 / 30 帧、2 分钟、100MB。"
-                + "导入后自动去声，点封面设昼间、长按设夜间；回到主页自动循环，离开主页暂停。", 11, Palette.TX, false);
-        videoHint.setAlpha(0.7f);
-        videoHint.setLineSpacing(0, 1.4f);
-        videoContent.addView(videoHint, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 10, 0, 0));
         dynamicGrid = Ui.col(c);
-        videoContent.addView(dynamicGrid, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 10, 0, 0));
-        slots.addView(videos, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 14, 0, 0));
-
+        content.addView(mineGrid, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 18, 0, 0));
+        content.addView(dynamicGrid, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 18, 0, 0));
+        slots.addView(library, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         wrap.addView(sv, Ui.lp(0, LayoutParams.MATCH_PARENT, 1f));
-
-        /* v2.7.2：右侧 280 宽说明列整列删除（用户要求）—— 占着宽度把缩略图挤窄，
-         * 三条内容里前两条设置页/壁纸模式区已有对应 UI，第三条是行为说明。 */
 
         /* U 盘插拔 → 清缩略图缓存并重建 */
         mediaWatcher = new BroadcastReceiver() {
@@ -292,6 +211,17 @@ public class WallpaperPage extends Page {
     }
 
     /** 离开页面时收起浮层（删除确认 / 文件选择器）。 */
+    public boolean hasOverlay() {
+        return deleteOverlay!=null || picker!=null && picker.getVisibility()==VISIBLE;
+    }
+
+    public boolean closeTop() {
+        if (!hasOverlay()) return false;
+        if (deleteOverlay!=null) dismissDeleteOverlay();
+        else if (!importing) dismissOverlays();
+        return true;
+    }
+
     public void dismissOverlays() {
         dismissDeleteOverlay();
         scanToken++;
@@ -338,10 +268,9 @@ public class WallpaperPage extends Page {
         String[] labels = {"自动", "白天", "夜间"};
         for (int i = 0; i < labels.length; i++) {
             final int m = i;
-            TextView t = Ui.text(c, labels[i], 14, Palette.TX, mode == i);
-            t.setBackground(Ui.glass(13f, mode == i ? 0x3D4DA3FF : Palette.CHIP_BG,
-                    mode == i ? Palette.ACC : Palette.CHIP_BD));
-            t.setPadding(20, 11, 20, 11);
+            TextView t = Ui.text(c, labels[i], 20, mode == i ? 0xff11243b : 0xffe6ecf5, true);
+            t.setGravity(Gravity.CENTER);
+            t.setBackground(Ui.glass(15f, mode == i ? 0xfff0f6ff : 0, 0));
             t.setOnClickListener(new OnClickListener() {
                 public void onClick(View v) {
                     prefs.setWallpaperMode(m);
@@ -349,15 +278,12 @@ public class WallpaperPage extends Page {
                     if (listener != null) listener.onModeChanged(m);
                 }
             });
-            modeRow.addView(t, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
-                    0, i == 0 ? 0 : 10, 0, 0, 0));
+            modeRow.addView(t, Ui.lp(0, LayoutParams.MATCH_PARENT, 1f));
         }
-
-        daySlotName.setText(slotLabel(false));
-        nightSlotName.setText(slotLabel(true));
-
-        fillPresets(dayThumbs, WallpaperView.DAY_PRESETS, false);
-        fillPresets(nightThumbs, WallpaperView.NIGHT_PRESETS, true);
+        boolean empty = prefs.getWallpaperList().isEmpty() && prefs.getDynamicWallpaperList().isEmpty();
+        libraryHint.setText(empty ? "从车机或 U 盘导入图片、视频或实况照片" : "轻点设为白天壁纸，长按设为夜间壁纸");
+        fillPresets(dayThumbs, false);
+        fillPresets(nightThumbs, true);
         fillMine();
         fillLibrary(dynamicGrid, prefs.getDynamicWallpaperList(), true);
     }
@@ -370,80 +296,108 @@ public class WallpaperPage extends Page {
         if (img != null && img.length() > 0) {
             return "静态 · " + new File(img).getName();
         }
-        return "预设 · " + WallpaperView.NAMES[prefs.getWallpaperPreset(night)];
+        return "内置 · " + prefs.getBuiltin(night).label;
     }
 
     /* ---------- 预设槽 ---------- */
 
-    private void fillPresets(LinearLayout row, int[] presets, final boolean night) {
-        Context c = getContext();
-        row.removeAllViews();
-        final int currentPreset = prefs.getWallpaperPreset(night);
-        final String currentImage = prefs.getWallpaperImage(night);
-        final boolean imageActive = currentImage != null && currentImage.length() > 0
-                || prefs.getWallpaperVideo(night).length() > 0;
+    private TextView action(Context c, String text, int color) {
+        TextView v = Ui.text(c, text, 19, Palette.TX, true);
+        v.setGravity(Gravity.CENTER);
+        android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_pressed}, Ui.glass(16f, 0xFF4999EF, 0));
+        bg.addState(new int[]{}, Ui.glass(16f, color, 0x20FFFFFF));
+        v.setBackground(bg);
+        return v;
+    }
 
-        for (int i = 0; i < presets.length; i++) {
-            final int preset = presets[i];
-            boolean cur = !imageActive && currentPreset == preset;
+    /** Keep the preview round on API 16 without clipping a hardware layer. */
+    private static final class Preview extends ImageView {
+        final android.graphics.RectF bounds = new android.graphics.RectF();
+        final android.graphics.Paint paint = new android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
+        final android.graphics.Matrix transform = new android.graphics.Matrix();
+        android.graphics.BitmapShader photo;
+        android.graphics.LinearGradient shade;
+        Bitmap bitmap;
 
-            FrameLayout box = Ui.frame(c);
-            box.setBackground(Ui.glass(14f, 0x33000000, cur ? Palette.ACC : 0x1AFFFFFF));
-            WallpaperView wv = new WallpaperView(c);
-            wv.setPreset(preset);
-            box.addView(wv, new FrameLayout.LayoutParams(
-                    LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-            TextView tag = Ui.text(c, WallpaperView.NAMES[preset], 11, Palette.TX, false);
-            tag.setBackground(Ui.glass(7f, 0x8C000000, 0));
-            tag.setPadding(10, 3, 10, 3);
-            box.addView(tag, Ui.flpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
-                    Gravity.START | Gravity.TOP, 10, 8, 0, 0));
-            if (cur) {
-                TextView curTag = Ui.text(c, "当前", 11, Palette.TX, true);
-                curTag.setBackground(Ui.glass(7f, 0xCC4DA3FF, 0));
-                curTag.setPadding(10, 3, 10, 3);
-                box.addView(curTag, Ui.flpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
-                        Gravity.END | Gravity.TOP, 0, 8, 10, 0));
-            }
-            box.setOnClickListener(new OnClickListener() {
-                public void onClick(View v) {
-                    prefs.setWallpaperPreset(night, preset);
-                    prefs.clearWallpaperImage(night);
-                    rebuild();
-                    if (listener != null) {
-                        listener.onWallpaperChanged();
-                        listener.toast((night ? "夜间" : "昼间") + "壁纸已设为「"
-                                + WallpaperView.NAMES[preset] + "」");
-                    }
-                }
-            });
-            row.addView(box, Ui.lpm(300, 169, 0, i == 0 ? 0 : 18, 0, 0, 0));
+        Preview(Context c) { super(c); }
+
+        @Override public void setImageBitmap(Bitmap value) {
+            bitmap = value;
+            photo = new android.graphics.BitmapShader(value, android.graphics.Shader.TileMode.CLAMP,
+                    android.graphics.Shader.TileMode.CLAMP);
+            align();
+            invalidate();
+        }
+        private void align() {
+            if (bitmap == null || getWidth() == 0 || getHeight() == 0) return;
+            float scale = Math.max(getWidth() / (float)bitmap.getWidth(), getHeight() / (float)bitmap.getHeight());
+            transform.setScale(scale, scale);
+            transform.postTranslate((getWidth()-bitmap.getWidth()*scale)/2, (getHeight()-bitmap.getHeight()*scale)/2);
+            photo.setLocalMatrix(transform);
+        }
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            bounds.set(0, 0, w, h);
+            shade = new android.graphics.LinearGradient(0, 0, 0, h,
+                    new int[]{0x92031121, 0x00031121, 0x00031121, 0xCF031121},
+                    new float[]{0,.34f,.55f,1}, android.graphics.Shader.TileMode.CLAMP);
+            align();
+        }
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            paint.setColor(0xff213852);
+            paint.setShader(photo);
+            canvas.drawRoundRect(bounds, 22, 22, paint);
+            paint.setShader(shade);
+            canvas.drawRoundRect(bounds, 22, 22, paint);
         }
     }
 
-    /** 每槽独立的「恢复默认」。 */
-    private View resetBtn(Context c, final boolean night) {
-        TextView t = Ui.text(c, "恢复默认", 11, Palette.TX, false);
-        t.setBackground(Ui.glass(999f, 0xCC3A4450, 0));
-        t.setPadding(12, 4, 12, 4);
-        t.setOnClickListener(new OnClickListener() {
+    private void fillPresets(LinearLayout row, final boolean night) {
+        Context c = getContext();
+        row.removeAllViews();
+        String path = prefs.getWallpaperImage(night);
+        String video = prefs.getWallpaperVideo(night);
+        if (video.length() > 0) path = DynamicWallpaperStore.coverPath(video);
+        boolean custom = path != null && !path.isEmpty();
+
+        FrameLayout box = Ui.frame(c);
+        Preview preview = new Preview(c);
+        loadThumb(preview, custom ? path : prefs.getBuiltin(night).file);
+        box.addView(preview, Ui.flGravity(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        TextView title = Ui.text(c, night ? "夜间" : "白天", 26, 0xffffffff, true);
+        box.addView(title, Ui.flpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                Gravity.START | Gravity.TOP, 24, 20, 0, 0));
+        if (custom) {
+            TextView undo = action(c, "恢复默认", 0x99061830);
+            undo.setOnClickListener(new OnClickListener() {
+                public void onClick(View v) {
+                    prefs.setBuiltin(night, BuiltinWallpaper.defaultFor(night));
+                    rebuild();
+                    if (listener != null) listener.onWallpaperChanged();
+                }
+            });
+            box.addView(undo, Ui.flpm(130, 52, Gravity.END | Gravity.TOP, 0, 14, 16, 0));
+        }
+        TextView tag = Ui.text(c, slotLabel(night), 18, 0xfff1f6ff, true);
+        tag.setSingleLine(true);
+        tag.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        tag.setGravity(Gravity.CENTER_VERTICAL);
+        box.addView(tag, Ui.flpm(LayoutParams.MATCH_PARENT, 52,
+                Gravity.START | Gravity.BOTTOM, 24, 0, 148, 18));
+        TextView change = action(c, "更换", 0xA423334A);
+        OnClickListener pick = new OnClickListener() {
             public void onClick(View v) {
-                long now = SystemClock.elapsedRealtime();
-                if (now - lastSlotResetAt < 3000) {   // 3 秒防抖
-                    if (listener != null) listener.toast("刚操作过，稍等一下");
-                    return;
-                }
-                lastSlotResetAt = now;
-                prefs.setWallpaperPreset(night, night ? WallpaperView.NIGHT_DEEP : WallpaperView.DAY_SUNSET);
-                prefs.clearWallpaperImage(night);
-                rebuild();
-                if (listener != null) {
-                    listener.onWallpaperChanged();
-                    listener.toast((night ? "夜间" : "昼间") + "壁纸已恢复默认");
-                }
+                if (importing) return;
+                showPicker(false);
+                targetSlot = night ? 1 : 0;
+                confirmButton.setText(night ? "设为夜间壁纸" : "设为白天壁纸");
             }
-        });
-        return t;
+        };
+        change.setOnClickListener(pick);
+        box.setOnClickListener(pick);
+        box.addView(change, Ui.flpm(112, 52, Gravity.END | Gravity.BOTTOM, 0, 0, 18, 18));
+        row.addView(box, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     }
 
     /* ---------- 我的图片 ---------- */
@@ -456,16 +410,8 @@ public class WallpaperPage extends Page {
         Context c = getContext();
         grid.removeAllViews();
 
-        if (list.isEmpty()) {
-            TextView empty = Ui.text(c, dynamic ? "还没有动态壁纸，点「＋ 添加动态壁纸」选择视频或实况照片。"
-                    : "还没有静态壁纸，点「＋ 添加静态壁纸」从车机或 U 盘选。",
-                    12, Palette.TX, false);
-            empty.setAlpha(0.45f);
-            empty.setLineSpacing(0, 1.6f);
-            grid.addView(empty, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-            return;
-        }
-
+        grid.setVisibility(list.isEmpty() ? GONE : VISIBLE);
+        if (list.isEmpty()) return;
         final int cols = 4;   // v2.7.2：5→4 列，格子变大、比例接近 16:9
         for (int i = 0; i < list.size(); i += cols) {
             LinearLayout row = Ui.row(c);
@@ -502,13 +448,13 @@ public class WallpaperPage extends Page {
         String name = dynamic ? DynamicWallpaperStore.label(path) : new File(path).getName();
         box.setContentDescription((dynamic ? "动态壁纸 " : "静态壁纸 ") + name);
         if (dynamic) {
-            TextView type = Ui.text(c, "动态 · 无声循环", 10, Palette.TX, true);
+            TextView type = Ui.text(c, "动态 · 无声循环", 15, Palette.TX, true);
             type.setGravity(Gravity.CENTER);
             type.setPadding(6, 4, 6, 4);
             type.setBackgroundColor(0x663D6AA3);
             col.addView(type, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         }
-        TextView n = Ui.text(c, name, 11, Palette.TX, false);
+        TextView n = Ui.text(c, name, 16, Palette.TX, false);
         n.setSingleLine(true);
         n.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         n.setGravity(Gravity.CENTER);
@@ -519,7 +465,7 @@ public class WallpaperPage extends Page {
             // 角标做成浮层（左上角），不进列流——否则一设壁纸整行就被撑高，
             // 下面几行跟着跳，删除角标会挪位（2026-10-14 实测踩到过）。
             TextView badge = Ui.text(c, isDay && isNight ? "昼/夜使用中" : (isDay ? "昼间使用中" : "夜间使用中"),
-                    10, Palette.TX, true);
+                    15, Palette.TX, true);
             badge.setBackground(Ui.glass(999f, isDay ? 0xCCFF9F43 : 0xCC5B7CFF, 0));
             badge.setPadding(8, 2, 8, 2);
             badge.setGravity(Gravity.CENTER);
@@ -553,7 +499,7 @@ public class WallpaperPage extends Page {
                 confirmDelete(path, dynamic);
             }
         });
-        box.addView(del, Ui.flpm(28, 28, Gravity.END | Gravity.TOP, 0, 6, 6, 0));
+        box.addView(del, Ui.flpm(40, 40, Gravity.END | Gravity.TOP, 0, 6, 6, 0));
         return box;
     }
 
@@ -571,13 +517,13 @@ public class WallpaperPage extends Page {
         scrim.setClickable(true);
 
         LinearLayout panel = Ui.col(c);
-        panel.setBackground(Ui.glass(20f, 0xF20D1018, 0x28FFFFFF));
+        panel.setBackground(Ui.glass(20f, 0xF20D1018, 0));
         panel.setPadding(30, 24, 30, 24);
         panel.setGravity(Gravity.CENTER);
 
         panel.addView(Ui.text(c, dynamic ? "删除这张动态壁纸？" : "删除这张静态壁纸？", 17, Palette.TX, true));
 
-        TextView nm = Ui.text(c, dynamic ? DynamicWallpaperStore.label(path) : new File(path).getName(), 12, Palette.TX, false);
+        TextView nm = Ui.text(c, dynamic ? DynamicWallpaperStore.label(path) : new File(path).getName(), 17, Palette.TX, false);
         nm.setAlpha(0.55f);
         nm.setSingleLine(true);
         nm.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
@@ -591,7 +537,7 @@ public class WallpaperPage extends Page {
         String note = inUse
                 ? "正在用作昼间/夜间壁纸，删除后该槽位恢复预设。"
                 : (ours ? "文件会从车机存储里删掉。" : "只从列表里移除，U 盘上的原文件不动。");
-        TextView hint = Ui.text(c, note, 11, Palette.TX, false);
+        TextView hint = Ui.text(c, note, 16, Palette.TX, false);
         hint.setAlpha(0.5f);
         hint.setGravity(Gravity.CENTER);
         hint.setLineSpacing(0, 1.5f);
@@ -632,7 +578,6 @@ public class WallpaperPage extends Page {
                 new android.graphics.drawable.GradientDrawable();
         bg.setCornerRadius(20f);
         bg.setColor(fill);
-        bg.setStroke(2, 0x33FFFFFF);
         btn.setBackground(bg);
         btn.setPadding(26, 12, 26, 12);
         btn.addView(Ui.text(c, label, 16, fg, true));
@@ -712,7 +657,8 @@ public class WallpaperPage extends Page {
     /* ================= 缩略图 ================= */
 
     private void loadThumb(final ImageView iv, final String path) {
-        final String key = path == null ? "" : path;
+        final boolean preview = iv instanceof Preview;
+        final String key = (preview ? "preview:" : "thumb:") + path;
         Bitmap cached = THUMB_CACHE.get(key);
         if (cached != null && !cached.isRecycled()) {
             iv.setImageBitmap(cached);
@@ -720,7 +666,9 @@ public class WallpaperPage extends Page {
         }
         THUMB_POOL.execute(new Runnable() {
             public void run() {
-                final Bitmap b = decode(path, 200);
+                BuiltinWallpaper item = BuiltinWallpaper.find(path);
+                final Bitmap b = item == null ? decode(path, preview ? 480 : 256)
+                        : preview ? previewBitmap(item) : item.thumb(getContext());
                 if (b == null) return;
                 THUMB_CACHE.put(key, b);
                 main.post(new Runnable() {
@@ -730,6 +678,22 @@ public class WallpaperPage extends Page {
                 });
             }
         });
+    }
+
+    private Bitmap previewBitmap(BuiltinWallpaper item) {
+        java.io.InputStream in = null;
+        try {
+            in = getContext().getAssets().open("cockpit/" + item.file);
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = 4;
+            return BitmapFactory.decodeStream(in, null, opts);
+        } catch (java.io.IOException e) {
+            return item.thumb(getContext());
+        } catch (OutOfMemoryError e) {
+            return null;
+        } finally {
+            if (in != null) try { in.close(); } catch (java.io.IOException ignored) {}
+        }
     }
 
     /** 按目标宽度算 inSampleSize（比固定倍数省内存）。 */
@@ -818,13 +782,12 @@ public class WallpaperPage extends Page {
             removeView(picker);
         }
         pickerDynamic = dynamic;
+        coverPick = false;
+        targetSlot = -1;
         picked.clear();
         picker = Ui.frame(c);
         picker.setBackgroundColor(0xF2080B12);
-        // 底部多留出常驻 Dock 的高度，否则"加入壁纸列表"按钮会被 Dock 压住
-        // v2.4.4：顶部原来只留 28，而顶栏常驻高 60 → "返回上级 / 路径"那行被顶栏压住。
-        // 现在顶部留 60 + 20，和二级页正文对齐。
-        picker.setPadding(28, 80, 28, 28 + DOCK_SPACE);
+        picker.setPadding(28, 80, 28, 24);
 
         LinearLayout col = Ui.col(c);
         picker.addView(col, new FrameLayout.LayoutParams(
@@ -833,7 +796,7 @@ public class WallpaperPage extends Page {
         /* 头部：返回上级 / 路径 / 关闭 */
         LinearLayout head = Ui.row(c);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView up = Ui.text(c, "返回上级", 14, Palette.TX, false);
+        TextView up = Ui.text(c, "返回上级", 19, Palette.TX, false);
         up.setBackground(Ui.glass(12f, 0x0FFFFFFF, 0x28FFFFFF));
         up.setPadding(14, 8, 14, 8);
         up.setOnClickListener(new OnClickListener() {
@@ -844,12 +807,12 @@ public class WallpaperPage extends Page {
         });
         head.addView(up);
 
-        pickerPath = Ui.text(c, "", 15, Palette.TX, true);
+        pickerPath = Ui.text(c, "", 20, Palette.TX, true);
         pickerPath.setSingleLine(true);
         pickerPath.setEllipsize(android.text.TextUtils.TruncateAt.START);
         head.addView(pickerPath, Ui.lpm(0, LayoutParams.WRAP_CONTENT, 1f, 16, 0, 0, 0));
 
-        TextView close = Ui.text(c, "关闭", 14, Palette.TX, false);
+        TextView close = Ui.text(c, "关闭", 19, Palette.TX, false);
         close.setBackground(Ui.glass(12f, 0x0FFFFFFF, 0x28FFFFFF));
         close.setPadding(14, 8, 14, 8);
         close.setOnClickListener(new OnClickListener() {
@@ -864,7 +827,7 @@ public class WallpaperPage extends Page {
         /* 快捷目录 */
         LinearLayout quick = Ui.row(c);
         /* v1.9.24：默认入口——自动扫描 U 盘和车机上的合格壁纸 */
-        TextView scan = Ui.text(c, "自动扫描 U 盘/车机", 12, Palette.TX, true);
+        TextView scan = Ui.text(c, "自动扫描 U 盘/车机", 17, Palette.TX, true);
         scan.setBackground(Ui.glass(999f, 0x334DA3FF, Palette.ACC));
         scan.setPadding(14, 7, 14, 7);
         scan.setOnClickListener(new OnClickListener() {
@@ -883,7 +846,7 @@ public class WallpaperPage extends Page {
         for (String[] s : shortcuts) {
             if (s[1] == null || !new File(s[1]).isDirectory()) continue;
             final String dir = s[1];
-            TextView t = Ui.text(c, s[0], 12, Palette.TX, false);
+            TextView t = Ui.text(c, s[0], 17, Palette.TX, false);
             t.setBackground(Ui.glass(999f, 0x14FFFFFF, 0x1AFFFFFF));
             t.setPadding(14, 7, 14, 7);
             t.setOnClickListener(new OnClickListener() {
@@ -895,8 +858,8 @@ public class WallpaperPage extends Page {
         }
         col.addView(quick, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 12, 0, 0));
         TextView typeHint = Ui.text(c, dynamic
-                ? "添加动态壁纸：H.264 MP4 / 实况 JPG · 导入后无声循环 · 不支持的素材会说明原因"
-                : "添加静态壁纸：图片只作为静态背景显示", 12, Palette.TX, true);
+                ? "H.264 MP4 或实况 JPG · 横屏 720p / 30 帧以内 · 最长 2 分钟 · 最大 100 MB · 静音循环"
+                : "照片会保存到车机，拔出 U 盘后仍可使用", 17, Palette.TX, true);
         col.addView(typeHint, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 10, 0, 0));
 
         /* 文件列表 */
@@ -912,10 +875,11 @@ public class WallpaperPage extends Page {
         /* 底部：计数 + 导入 */
         LinearLayout foot = Ui.row(c);
         foot.setGravity(Gravity.CENTER_VERTICAL);
-        pickedCount = Ui.text(c, "已选 0 张", 14, Palette.TX, true);
+        pickedCount = Ui.text(c, "已选 0 张", 19, Palette.TX, true);
         foot.addView(pickedCount, Ui.lp(0, LayoutParams.WRAP_CONTENT, 1f));
-        TextView confirm = Ui.text(c, dynamic ? "加入动态壁纸" : "加入静态壁纸", 15, Palette.TX, true);
-        confirm.setBackground(Ui.glass(13f, 0x3D4DA3FF, Palette.ACC));
+        TextView confirm = Ui.text(c, dynamic ? "加入动态壁纸" : "加入静态壁纸", 20, Palette.TX, true);
+        confirmButton = confirm;
+        confirm.setBackground(Ui.glass(15f, 0xff2873d1, 0));
         confirm.setPadding(24, 11, 24, 11);
         confirm.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
@@ -954,7 +918,7 @@ public class WallpaperPage extends Page {
 
         File[] fs = dir.listFiles();
         if (fs == null) {
-            pickerList.addView(Ui.text(c, "无法读取该目录", 13, Palette.TX, false),
+            pickerList.addView(Ui.text(c, "无法读取该目录", 18, Palette.TX, false),
                     Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 20, 0, 0));
             return;
         }
@@ -985,7 +949,7 @@ public class WallpaperPage extends Page {
         if (dirs.isEmpty() && imgs.isEmpty()) {
             pickerList.addView(Ui.text(c, pickerDynamic ? "此目录没有 MP4 或 JPG，可用「返回上级」换目录"
                     : "此目录没有图片，可用「返回上级」换目录",
-                    13, Palette.TX, false),
+                    18, Palette.TX, false),
                     Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 20, 0, 0));
             return;
         }
@@ -996,7 +960,7 @@ public class WallpaperPage extends Page {
             row.setBackground(Ui.glass(12f, 0x0FFFFFFF, 0x14FFFFFF));
             row.setPadding(16, 12, 16, 12);
             row.addView(Ui.icon(c, IconPaths.FOLDER, 18, Palette.TX), Ui.lpm(18, 18, 0, 0, 0, 10, 0));
-            row.addView(Ui.text(c, d.getName(), 14, Palette.TX, false));
+            row.addView(Ui.text(c, d.getName(), 19, Palette.TX, false));
             row.setOnClickListener(new OnClickListener() {
                 public void onClick(View v) {
                     openDir(d);
@@ -1024,12 +988,12 @@ public class WallpaperPage extends Page {
         if (!pickerDynamic || isImage(f.getName())) loadThumb(iv, path);
         row.addView(iv, Ui.lp(96, 54));
 
-        TextView name = Ui.text(c, f.getName(), 13, Palette.TX, false);
+        TextView name = Ui.text(c, f.getName(), 18, Palette.TX, false);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         row.addView(name, Ui.lpm(0, LayoutParams.WRAP_CONTENT, 1f, 14, 0, 0, 0));
 
-        final TextView mark = Ui.text(c, "点选", 13, Palette.TX, false);
+        final TextView mark = Ui.text(c, "点选", 18, Palette.TX, false);
         mark.setAlpha(0.6f);
         row.addView(mark);
 
@@ -1061,6 +1025,12 @@ public class WallpaperPage extends Page {
         final Context app = getContext().getApplicationContext();
         final List<String> batch = new ArrayList<String>(picked);
         final boolean dynamic = pickerDynamic;
+        final boolean forCover = coverPick;
+        final int slot = targetSlot;
+        if ((forCover || slot >= 0) && picked.size() > 1) {
+            if (listener != null) listener.toast("请选择一张图片");
+            return;
+        }
         importing = true;
         picked.clear();
         pickedCount.setText("已选 0 张");
@@ -1103,10 +1073,23 @@ public class WallpaperPage extends Page {
                         if (picker != null) picker.setVisibility(GONE);
                         scanToken++;
                         rebuild();
-                        if (dynamic && !imported.isEmpty()) {
+                        if (forCover && !imported.isEmpty() && listener != null) {
+                            listener.onCoverPicked(imported.get(0));
+                            return;
+                        }
+                        if (!imported.isEmpty() && slot >= 0) {
+                            applyImage(imported.get(0), slot == 1);
+                            libraryScroll.smoothScrollTo(0, 0);
+                            return;
+                        }
+                        if (!imported.isEmpty()) {
                             libraryScroll.post(new Runnable() {
                                 public void run() {
-                                    libraryScroll.smoothScrollTo(0, dynamicPanel.getTop());
+                                    View grid = dynamic ? dynamicGrid : mineGrid;
+                                    android.graphics.Rect rect = new android.graphics.Rect();
+                                    grid.getDrawingRect(rect);
+                                    libraryScroll.offsetDescendantRectToMyCoords(grid, rect);
+                                    libraryScroll.smoothScrollBy(0, rect.top - libraryScroll.getScrollY() - 112);
                                 }
                             });
                         }
@@ -1141,7 +1124,7 @@ public class WallpaperPage extends Page {
         if (pickerList == null) return;
         pickerList.removeAllViews();
         Context c = getContext();
-        TextView loading = Ui.text(c, "正在扫描 U 盘和车机上的壁纸…", 13, Palette.TX, false);
+        TextView loading = Ui.text(c, "正在扫描 U 盘和车机上的壁纸…", 18, Palette.TX, false);
         loading.setAlpha(0.7f);
         pickerList.addView(loading, Ui.lpm(LayoutParams.MATCH_PARENT,
                 LayoutParams.WRAP_CONTENT, 0, 0, 18, 0, 0));
@@ -1170,7 +1153,7 @@ public class WallpaperPage extends Page {
                     (pickerDynamic ? "没有找到 MP4 或可识别的实况 JPG。\n可点上面的目录手动浏览；GIF、WebP 等请先转为 H.264 MP4。\n"
                     : "没有找到符合要求的图片。\n要求：横屏、分辨率 ≥ 1280×720；支持 jpg / png / bmp / webp。\n")
                             + "也可以点上面的「相册 / 下载 / U 盘」手动浏览。",
-                    13, Palette.TX, false);
+                    18, Palette.TX, false);
             t.setAlpha(0.7f);
             t.setLineSpacing(0, 1.6f);
             pickerList.addView(t, Ui.lpm(LayoutParams.MATCH_PARENT,
@@ -1208,13 +1191,13 @@ public class WallpaperPage extends Page {
         if (!pickerDynamic || isImage(item.file.getName())) loadThumb(iv, path);
         cell.addView(iv, Ui.lp(LayoutParams.MATCH_PARENT, 150));
 
-        TextView name = Ui.text(c, item.file.getName(), 11, Palette.TX, false);
+        TextView name = Ui.text(c, item.file.getName(), 16, Palette.TX, false);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         cell.addView(name, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
                 0, 0, 6, 0, 0));
 
-        final TextView meta = Ui.text(c, "", 9, Palette.TX, false);
+        final TextView meta = Ui.text(c, "", 14, Palette.TX, false);
         cell.addView(meta);
 
         final boolean[] sel = {picked.contains(path)};
@@ -1365,7 +1348,7 @@ public class WallpaperPage extends Page {
         ScrollView scroll = new ScrollView(getContext());
         StringBuilder details = new StringBuilder();
         for (String error : errors) details.append(error).append("\n\n");
-        TextView text = Ui.text(getContext(), details.toString(), 13, Palette.TX, false);
+        TextView text = Ui.text(getContext(), details.toString(), 18, Palette.TX, false);
         text.setLineSpacing(0, 1.4f);
         scroll.addView(text);
         content.addView(scroll, Ui.lpm(LayoutParams.MATCH_PARENT, 230, 0, 0, 16, 0, 16));

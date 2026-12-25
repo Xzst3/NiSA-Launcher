@@ -14,8 +14,8 @@ public final class Prefs {
 
     private static final String FILE = "nisa_prefs";
 
-    private static final String K_WP_PRESET_DAY = "wpPresetDay";
-    private static final String K_WP_PRESET_NIGHT = "wpPresetNight";
+    private static final String K_WP_PRESET_DAY = "wpBundledDay";
+    private static final String K_WP_PRESET_NIGHT = "wpBundledNight";
     private static final String K_WP_DAY = "wallpaperDay";
     private static final String K_WP_NIGHT = "wallpaperNight";
     private static final String K_WP_MODE = "wallpaperMode";   // 0 auto 1 day 2 night
@@ -37,18 +37,20 @@ public final class Prefs {
 
     /* ---------- 壁纸 ---------- */
 
-    /** 昼/夜槽选中的渐变预设（WallpaperView 的常量）。 */
-    public int getWallpaperPreset(boolean night) {
-        return sp.getInt(night ? K_WP_PRESET_NIGHT : K_WP_PRESET_DAY,
-                night ? io.github.ybshayu.ns.ui.WallpaperView.NIGHT_DEEP
-                        : io.github.ybshayu.ns.ui.WallpaperView.DAY_SUNSET);
+    /** Separate string keys avoid reading the legacy integer gradient IDs as filenames. */
+    public BuiltinWallpaper getBuiltin(boolean night) {
+        BuiltinWallpaper item = BuiltinWallpaper.find(
+                sp.getString(night ? K_WP_PRESET_NIGHT : K_WP_PRESET_DAY, ""));
+        return item != null ? item : BuiltinWallpaper.defaultFor(night);
     }
 
-    public void setWallpaperPreset(boolean night, int preset) {
-        sp.edit().putInt(night ? K_WP_PRESET_NIGHT : K_WP_PRESET_DAY, preset).apply();
+    public void setBuiltin(boolean night, BuiltinWallpaper item) {
+        sp.edit().putString(night ? K_WP_PRESET_NIGHT : K_WP_PRESET_DAY, item.file)
+                .remove(night ? K_WP_NIGHT : K_WP_DAY)
+                .remove(night ? "wallpaperVideoNight" : "wallpaperVideoDay").apply();
     }
 
-    /** 用户导入的图片路径；空 = 用预设渐变。 */
+    /** 用户导入的图片路径，空值时使用所选内置图。 */
     public String getWallpaperImage(boolean night) {
         return sp.getString(night ? K_WP_NIGHT : K_WP_DAY, "");
     }
@@ -274,7 +276,7 @@ public final class Prefs {
 
     /** 0 = 卡片式（默认），1 = 信息页，2 = 极简模式（v1.9.0）。左右滑动切换，记住上次选哪套。 */
     public int getHomePage() {
-        return sp.getInt(K_HOME_PAGE, 0);
+        return sp.getInt(K_HOME_PAGE, 1);
     }
 
     public void setHomePage(int index) {

@@ -1,0 +1,54 @@
+package io.github.ybshayu.ns.data;
+
+/**
+ * Motion cues for the launcher only. Negative intensity means falling speed,
+ * not brake pedal activation or actual regeneration. All times are elapsed ms.
+ */
+public final class SpeedTrend {
+    // Prefer confirmed speed callbacks to slower polls. GPS and guide speeds
+    // are only used if the preferred input has stopped sending valid samples.
+    public static final int VEHICLE = 1, POLL = 2, DIAG = 3, GPS = 4, GUIDE = 5;
+    private static final long TIMEOUT = 2600L;
+    private int source;
+    private long last = -1;
+    private double filtered, rate;
+    private int trend;
+    private float speed = -1f;
+
+    public synchronized void sample(int input, float kmh, long now) {
+        if (input < VEHICLE || input > GUIDE || !(kmh >= 0 && kmh <= 350)
+                || now < 0 || now < last) return;
+        boolean fresh = last >= 0 && now - last <= TIMEOUT;
+        if (fresh && (input > source || (input == source && now == last))) return;
+        // GPS drifts at rest. Never differentiate readings across sources or gaps.
+        speed = kmh <= (input == GPS ? 3f : 1f) ? 0f : kmh;
+        if (!fresh || input != source || speed == 0f) {
+            filtered = speed;
+            rate = 0;
+            trend = 0;
+        } else {
+            double dt = (now - last) * .001;
+            double alpha = 1 - Math.exp(-dt / .34);
+            double change = (speed - filtered) * alpha;
+            filtered += change;
+            rate += (change / dt - rate) * alpha; // km/h per second
+            if (rate > 2.95) trend = 1;
+            else if (rate < -2.95) trend = -1;
+            else if (trend * rate < 1.0) trend = 0;
+        }
+        source = input;
+        last = now;
+    }
+
+    /** -1 indicates no recent data. Never present a stale reading as measured zero. */
+    public synchronized float speedKmh(long now) {
+        return last >= 0 && now >= last && now - last <= TIMEOUT ? speed : -1f;
+    }
+
+    /** Signed target in [-1,1]. Ease the rendered trail towards this value. */
+    public synchronized float intensity(long now) {
+        if (speedKmh(now) <= 0 || trend == 0) return 0f;
+        double x = Math.min(1, Math.abs(rate) / 9);
+        return (float) (trend * x * x * (3 - 2 * x));
+    }
+}

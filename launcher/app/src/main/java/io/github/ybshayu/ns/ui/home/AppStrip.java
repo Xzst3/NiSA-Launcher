@@ -1,0 +1,239 @@
+package io.github.ybshayu.ns.ui.home;
+
+import android.content.Context;
+import android.widget.ImageView;
+import io.github.ybshayu.ns.ui.IconPaths;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.graphics.Paint;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.drawable.Drawable;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import io.github.ybshayu.ns.data.AppRepo;
+import io.github.ybshayu.ns.data.Prefs;
+
+/** Five or six stable slots, with the drawer pinned first on each desktop. */
+final class AppStrip extends LinearLayout implements AppRepo.Listener {
+    private final AppRepo repo;
+    private final HomeScreen host;
+    private final Prefs prefs;
+    private final SharedPreferences store;
+    private static final String APPS="@apps", EMPTY="-";
+    private static final String[] NAV={"com.autonavi.amapauto","com.autonavi.minimap","com.baidu.BaiduMap"};
+    private static final String[] COMMON={"com.android.dialer","com.android.music","com.android.browser",
+            "com.android.filemanager","com.android.gallery3d"};
+
+    private final Map<String,AppRepo.Entry> installed=new LinkedHashMap<String,AppRepo.Entry>();
+    private final ArrayList<String> order=new ArrayList<String>();
+    private static final String[] MUSIC={"com.netease.cloudmusic","com.tencent.qqmusic","cn.kuwo.kwmusiccar",
+            "com.kugou.android","com.maxmpz.audioplayer","com.hsae.d531mc.bluetooth.music","com.hsae.d531mc.usbmedia","com.hsae.d531mc.radio"};
+    private int page,ink;
+    private final Paint divider=new Paint(Paint.ANTI_ALIAS_FLAG);
+    @Override protected void dispatchDraw(Canvas canvas){
+        super.dispatchDraw(canvas);
+        if(getChildCount()<2)return;
+        View first=getChildAt(0);
+        boolean side=getOrientation()==VERTICAL;
+        float cx=side?getWidth()*.5f:first.getRight();
+        float cy=side?first.getBottom():getHeight()*.5f;
+        divider.setStrokeCap(Paint.Cap.ROUND);
+        divider.setStrokeWidth(1.6f);
+        divider.setColor(Color.red(ink)>135?0x85e1e5eb:0x65314459);
+        float half=18;
+        if(side)canvas.drawLine(cx-half,cy,cx+half,cy,divider);
+        else canvas.drawLine(cx,cy-half,cx,cy+half,divider);
+    }
+    private final java.util.HashSet<String> hidden=new java.util.HashSet<String>();
+
+    AppStrip(Context c, HomeScreen host,AppRepo repo,Prefs prefs,SharedPreferences store){
+        super(c);this.host=host;this.repo=repo;this.prefs=prefs;this.store=store;
+        setGravity(Gravity.CENTER);
+    }
+    protected void onAttachedToWindow(){super.onAttachedToWindow();repo.addListener(this);onAppsChanged();}
+    protected void onDetachedFromWindow(){repo.removeListener(this);super.onDetachedFromWindow();}
+    private String key(){return "pins."+page;}
+    int slots(){return store.getInt("slots."+page,6)==5?5:6;}
+    void slots(int count){
+        if(count==slots()||(count!=5&&count!=6))return;
+        store.edit().putInt("slots."+page,count).apply();
+        rebuild();
+    }
+    private void fill(String id){
+        if(order.size()<6 && installed.containsKey(id) && !order.contains(id)
+                && !"com.android.settings".equals(id))order.add(id);
+    }
+    private void defaults(){
+        for(String id:store.getString("bar."+page,"").split(","))fill(id);
+        for(String id:prefs.getFavApps())fill(id);
+        for(String id:NAV)fill(id);
+        for(String id:MUSIC)fill(id);
+        for(String id:COMMON)fill(id);
+        for(AppRepo.Entry e:installed.values()){
+            if(e.label!=null && e.label.matches(".*(文件管理|浏览器|音乐|电话|地图|导航|收音机).*"))fill(e.pkg);
+        }
+        for(String id:installed.keySet())fill(id);
+    }
+    public void onAppsChanged(){
+        hidden.clear();hidden.addAll(prefs.getHiddenApps());
+        installed.clear();
+        for(AppRepo.Entry e:repo.apps())if(!hidden.contains(e.pkg))installed.put(e.pkg,e);
+        order.clear();order.add(APPS);
+        // Keep the sixth assignment when switching to five, and leave a hole when
+        // a pinned app is hidden or uninstalled so its neighbours never jump.
+        boolean initial=!store.contains(key());
+        if(initial)defaults();
+        else for(String id:store.getString(key(),"").split(",")){
+            if(order.size()<6&&!id.isEmpty()&&(EMPTY.equals(id)||!order.contains(id)))order.add(id);
+        }
+        while(order.size()<6)order.add(EMPTY);
+        if(initial&&!installed.isEmpty()&&page>=0)persist();
+        if(host.menu!=null)host.menu.refreshIcons();
+        rebuild();
+    }
+    void configure(int index,int color){
+        page=index;ink=color;setOrientation(page==1?VERTICAL:HORIZONTAL);
+        setPadding(0,page==1?12:0,0,page==1?12:0);onAppsChanged();
+    }
+    private String name(String id){
+        if(APPS.equals(id))return "应用";
+        if(!installed.containsKey(id))return "添加";
+        if(id.equals("com.android.settings"))return "系统设置";
+        AppRepo.Entry e=installed.get(id);return e==null||e.label==null||id.equals(e.label)?"未命名应用":e.label;
+    }
+    void openMusic(){
+        if(io.github.ybshayu.ns.data.DataHub.get(getContext()).powerampSelected()
+                && installed.containsKey("com.maxmpz.audioplayer")){
+            open("com.maxmpz.audioplayer");return;
+        }
+        for(int i=1;i<slots();i++)for(String pkg:MUSIC)
+            if(order.get(i).equals(pkg)&&installed.containsKey(pkg)){open(pkg);return;}
+        for(String pkg:MUSIC)if(installed.containsKey(pkg)){open(pkg);return;}
+        host.actions.onOpenApps();
+    }
+    private void open(String k){
+        if(APPS.equals(k))host.actions.onOpenApps();
+        else host.actions.onOpenApp(k,name(k));
+    }
+    private void rebuild(){
+        removeAllViews();
+        for(int i=0;i<slots();i++){
+            final int slot=i;final String key=order.get(i);
+            LinearLayout button=new LinearLayout(getContext());
+            button.setOrientation(VERTICAL);button.setGravity(Gravity.CENTER);
+            button.setBackground(HomeMenu.feedback(0,(ink&0x00ffffff)|0x22000000,18));
+            Drawable icon;
+            final boolean empty=!APPS.equals(key)&&!installed.containsKey(key);
+            if(empty)icon=new CockpitArt.Glyph("M12 4V20M4 12H20",ink,false);
+            else if(APPS.equals(key))icon=new CockpitArt.Glyph(IconPaths.GRID_FILL,ink,true);
+            else{
+                icon=repo.iconOf(installed.get(key));
+                if(icon!=null&&icon.getConstantState()!=null)icon=icon.getConstantState().newDrawable(getResources()).mutate();
+                if(icon!=null)icon.setFilterBitmap(true);
+            }
+            ImageView picture=new ImageView(getContext());
+            picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            picture.setImageDrawable(icon);
+            int size=page==1?36:40;
+            button.addView(picture,size,size);
+            TextView label=new TextView(getContext());
+            label.setGravity(Gravity.CENTER);label.setTextColor(ink);label.setSingleLine(true);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_PX,page==1?14:16);
+            label.setTypeface(Typeface.DEFAULT_BOLD);label.setIncludeFontPadding(false);
+            label.setEllipsize(TextUtils.TruncateAt.END);label.setText(name(key));
+            LayoutParams text=new LayoutParams(-1,page==1?20:23);
+            text.setMargins(4,page==1?3:4,4,0);button.addView(label,text);
+            button.setOnClickListener(new OnClickListener(){public void onClick(View v){if(empty)choose(slot);else open(key);}});
+            button.setOnLongClickListener(new OnLongClickListener(){public boolean onLongClick(View v){edit(slot);return true;}});
+            addView(button,page==1?new LayoutParams(-1,0,1):new LayoutParams(0,-1,1));
+        }
+    }
+    private void persist(){store.edit().putString(key(),TextUtils.join(",",order)).apply();}
+    private void save(){persist();rebuild();}
+    private Drawable actionIcon(String action){
+        String path;
+        if(action.equals("上移"))path=IconPaths.UP;
+        else if(action.equals("下移"))path="M12 5V19M5 12L12 19L19 12";
+        else if(action.equals("左移"))path="M20 12H4M11 5L4 12L11 19";
+        else if(action.equals("右移"))path="M4 12H20M13 5L20 12L13 19";
+        else if(action.equals("添加"))path="M12 4V20M4 12H20";
+        else if(action.equals("移除"))path="M4 12H20";
+        else if(action.equals("恢复默认排列"))path="M4 4V10H10M4 10A8 8 0 1 1 5 17";
+        else if(action.equals("替换"))path="M3 8H20L16 4M21 16H4L8 20";
+        else if(action.startsWith("切换"))path="M3 5H21V19H3Z M9 5V19 M15 5V19";
+        else path=IconPaths.SLIDERS;
+        return new CockpitArt.Glyph(path,action.equals("移除")?0xffff998e:0xff92c6ff,false);
+    }
+    private void edit(final int n){
+        if(n>=slots())return;
+        ArrayList<String> items=new ArrayList<String>();
+        boolean filled=installed.containsKey(order.get(n));
+        if(n>0)items.add(filled?"替换":"添加");
+        if(n>1)items.add(page==1?"上移":"左移");
+        if(n>0&&n+1<slots())items.add(page==1?"下移":"右移");
+        if(n>0&&filled)items.add("移除");
+        items.add(slots()==6?"切换为 5 格":"切换为 6 格");
+        items.add("恢复默认排列");
+        final String[] names=items.toArray(new String[0]);
+        host.menu.show(name(order.get(n)),names,2,-1,new HomeMenu.Icons(){
+            public Drawable get(int i){return actionIcon(names[i]);}
+        },new HomeMenu.Pick(){
+            public void select(int i){
+                if(n>=order.size())return;
+                String opt=names[i];
+                if(opt.equals("替换")||opt.equals("添加")){choose(n);return;}
+                if(opt.startsWith("切换")){slots(slots()==6?5:6);return;}
+                if(opt.equals("恢复默认排列")){
+                    store.edit().remove(key()).remove("bar."+page).remove("slots."+page).apply();
+                    onAppsChanged();return;
+                }
+                if(opt.equals("移除"))order.set(n,EMPTY);
+                else Collections.swap(order,n,n+(opt.equals("左移")||opt.equals("上移")?-1:1));
+                save();
+            }
+        });
+    }
+    private void choose(final int n){
+        final ArrayList<String> all=new ArrayList<String>(installed.keySet());
+        all.remove(order.get(n));
+        String[] names=new String[all.size()];
+        for(int i=0;i<names.length;i++){
+            String id=all.get(i);
+            int other=order.indexOf(id);
+            names[i]=name(id)+(other>0&&other<slots()?"  ·  交换":"");
+        }
+        if(names.length==0){
+            android.widget.Toast.makeText(getContext(),"暂无其他可用应用",0).show();
+            return;
+        }
+        host.menu.show("选择快捷入口",names,2,-1,new HomeMenu.Icons(){
+            public Drawable get(int i){
+                String id=all.get(i);
+                Drawable d=repo.iconOf(installed.get(id));
+                if(d==null||d.getConstantState()==null)return null;
+                Drawable icon=d.getConstantState().newDrawable(getResources()).mutate();
+                icon.setFilterBitmap(true);return icon;
+            }
+        },new HomeMenu.Pick(){
+            public void select(int i){
+                String id=all.get(i);
+                if(!installed.containsKey(id)||n<1||n>=slots())return;
+                int old=order.indexOf(id);
+                if(old>0)Collections.swap(order,n,old);
+                else order.set(n,id);
+                save();
+            }
+        });
+    }
+}

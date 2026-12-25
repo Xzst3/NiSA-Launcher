@@ -236,7 +236,20 @@ public final class AppRepo {
                     Intent i = pm.getLaunchIntentForPackage(pkg);
                     if (i != null) {
                         ResolveInfo ri = pm.resolveActivity(i, 0);
-                        if (ri != null) d = ri.loadIcon(pm);
+                        if (ri != null) {
+                            // Request a sharper app-owned asset when the system density is low.
+                            // Cap the size on old head units with limited icon-cache memory.
+                            int id = ri.getIconResource();
+                            if (id != 0 && ri.activityInfo != null) {
+                                try {
+                                    android.content.res.Resources res = pm.getResourcesForApplication(
+                                            ri.activityInfo.applicationInfo);
+                                    int dpi = ctx.getResources().getDisplayMetrics().densityDpi;
+                                    d = res.getDrawableForDensity(id, Math.max(320, Math.min(dpi,480)));
+                                } catch (Exception ignored) { }
+                            }
+                            if (d == null) d = ri.loadIcon(pm);
+                        }
                     }
                     if (d == null) d = pm.getApplicationIcon(pkg);
                 } catch (Throwable ignored) {

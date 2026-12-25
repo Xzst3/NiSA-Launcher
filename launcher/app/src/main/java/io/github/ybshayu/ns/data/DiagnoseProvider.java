@@ -100,6 +100,7 @@ public final class DiagnoseProvider {
     private void apply(DiagnoseClient.Signals s, String via) {
         DataHub.Car c = hub.car;
         boolean changed;
+        hub.motion.sample(SpeedTrend.DIAG, s.speed, SystemClock.elapsedRealtime());
         synchronized (c) {
             changed = c.lights != s.lights
                     || c.diagDoors[0] != s.flDoor || c.diagDoors[1] != s.frDoor

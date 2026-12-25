@@ -1,0 +1,194 @@
+package io.github.ybshayu.ns.ui.home;
+
+import android.content.Context;
+import android.graphics.*;
+import android.os.SystemClock;
+import android.view.View;
+import java.text.NumberFormat;
+import java.util.Locale;
+import io.github.ybshayu.ns.data.DataHub;
+
+/** One canvas and one car texture for both layouts. Only this layer animates. */
+final class DriveView extends View {
+    private final CockpitArt art;
+    private final DataHub hub;
+    private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private final Path[] edges={new Path(),new Path()};
+    private final Path lamps=new Path();
+    private final RectF car=new RectF(),ground=new RectF();
+    private final Matrix transform=new Matrix();
+    private final NumberFormat commas=NumberFormat.getIntegerInstance(Locale.US);
+    private Shader road,white,blue,red,flash,shadow,halo;
+    private float phase,force,top,center;
+    private long last;
+    private int speed=-2,fuel=-1;
+    private long mileage=-1;
+    private String digits="",oil="",odo="";
+    private boolean wide,showData,active;
+    private int lastSpeed=Integer.MIN_VALUE;
+    private float target;
+    private boolean framePending;
+    private final Runnable step=new Runnable(){
+        public void run(){framePending=false;if(active&&isShown())invalidate();}
+    };
+
+    DriveView(Context c,CockpitArt art,DataHub hub){
+        super(c);this.art=art;this.hub=hub;
+        setContentDescription("车速与车辆数据");
+        p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
+    }
+    void configure(boolean panoramic,boolean data){
+        wide=panoramic;showData=data;setup();invalidate();
+    }
+    void running(boolean run){
+        active=run;last=0;
+        removeCallbacks(step);framePending=false;
+        if(run)invalidate();
+    }
+    void refresh(){
+        if(!active)return;
+        long time=SystemClock.elapsedRealtime();
+        int v=Math.round(hub.motion.speedKmh(time));float a=hub.motion.intensity(time);
+        int f;long m;
+        synchronized(hub.car){f=hub.car.fuelPercent;m=hub.car.totalMileage;}
+        if(f!=fuel||m!=mileage||v!=lastSpeed||a!=target){
+            fuel=f;mileage=m;
+            oil=f>0&&f<=100?f+"%":"";
+            odo=m>0&&m<10000000?commas.format(m):"";
+            lastSpeed=v;target=a;invalidate();
+        }
+    }
+    protected void onSizeChanged(int w,int h,int ow,int oh){setup();}
+    private Shader vertical(int a,int b,int d,int end){
+        return new LinearGradient(0,top,0,getHeight(),new int[]{a,b,d,end},
+                new float[]{0,.43f,.80f,1},Shader.TileMode.CLAMP);
+    }
+    private void setup(){
+        float w=getWidth(),h=getHeight();
+        if(w<=0||h<=0)return;
+        center=w*.5f;top=.218f*h;
+        boolean day=art.light;
+        road=vertical(0,day?0x224d668f:0x30041127,day?0x374d668f:0x5c041127,0);
+        white=vertical(0,day?0xa0ffffff:0x55d9e7ff,day?0xeeffffff:0x96d9e7ff,0);
+        blue=vertical(0,day?0x990065f7:0x803cbfff,day?0xff0067f8:0xff3cbfff,0);
+        red=vertical(0,0x82f13245,day?0xffdb1628:0xffff3946,0);
+        flash=new LinearGradient(0,0,0,h*.32f,new int[]{0x00ffffff,0xaaffffff,0x00ffffff},
+                new float[]{0,.70f,1},Shader.TileMode.CLAMP);
+        for(int j=0;j<2;j++){
+            float sign=j*2-1;
+            edges[j].reset();edges[j].moveTo(center+sign*.100f*w,top);
+            edges[j].lineTo(center+sign*.458f*w,h);
+        }
+        lane.reset();lane.moveTo(center-.104f*w,top);lane.lineTo(center+.104f*w,top);
+        lane.lineTo(center+.48f*w,h);lane.lineTo(center-.48f*w,h);lane.close();
+        float size=Math.min(w,h)*.46f,bottom=h*.786f;
+        float height=art.car==null?size:size*art.car.getHeight()/art.car.getWidth();
+        car.set(center-size*.5f,bottom-height,center+size*.5f,bottom);
+        ground.set(center-.60f*size,bottom-.18f*size,center+.60f*size,bottom+.075f*size);
+        shadow=new RadialGradient(0,0,1,0xcb00091c,0x0000091c,Shader.TileMode.CLAMP);
+        halo=new RadialGradient(0,0,1,0xdfff2415,0x00ff1b08,Shader.TileMode.CLAMP);
+        lamps.reset();
+        lamps.moveTo(.059f,.415f);lamps.lineTo(.079f,.454f);lamps.lineTo(.092f,.462f);
+        lamps.lineTo(.145f,.476f);lamps.lineTo(.245f,.485f);
+    }
+    private final Path lane=new Path();
+    private void edge(Canvas c,Shader shader,float width,int opacity){
+        p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(width);p.setShader(shader);
+        p.setAlpha(Math.min(255,opacity));
+        for(Path edge:edges)c.drawPath(edge,p);
+    }
+    protected void onDraw(Canvas c){
+        if(road==null)return;
+        long t=SystemClock.elapsedRealtime();
+        float dt=last==0?.04f:Math.min(.12f,(t-last)/1000f);last=t;
+        int v=Math.round(hub.motion.speedKmh(t));
+        if(v!=speed){speed=v;digits=v<0?"–":String.valueOf(v);}
+        float goal=hub.motion.intensity(t);
+        force=v<=0?0:force+(goal-force)*Math.min(1f,dt*6f);
+        float energy=Math.abs(force);
+        phase=(phase+dt*Math.min(1.45f,Math.max(0,v)/65f)+1f)%1f;
+        p.setStyle(Paint.Style.FILL);p.setShader(road);p.setAlpha(255);
+        c.drawPath(lane,p);
+        float stroke=wide?3.4f:2.8f;
+        edge(c,white,stroke,225);
+        float strength=Math.min(1f,Math.max(v,0)/10f)*Math.min(1f,.09f+.14f*Math.min(1f,v/68f)+energy*.85f);
+        if(strength>.01f){
+            Shader color=force<-.055f?red:blue;
+            edge(c,color,stroke*2.5f,(int)(28*strength));
+            edge(c,color,stroke,(int)(255*strength));
+            float u=force<-.055f?1-phase:phase;
+            transform.setTranslate(0,top+(.09f+.66f*u)*(getHeight()-top));
+            flash.setLocalMatrix(transform);
+            edge(c,flash,stroke,(int)(230*strength*4*phase*(1-phase)));
+        }
+        p.setShader(null);p.setColor(Color.WHITE);p.setStyle(Paint.Style.FILL);
+        c.save();c.translate(center,ground.centerY());c.scale(ground.width()/2,ground.height()/2);
+        p.setShader(shadow);c.drawCircle(0,0,1,p);c.restore();
+        p.setShader(null);
+        if(art.car!=null)c.drawBitmap(art.car,null,car,p);
+        if(force<-.1f&&v>0)braking(c,-force);
+        drawSpeed(c);
+        if(wide&&showData)metrics(c);
+        if(active&&isShown()&&v>0&&!framePending){
+            framePending=true;postDelayed(step,40);
+        }
+    }
+    private void braking(Canvas c,float k){
+        c.save();c.translate(car.left,car.top);c.scale(car.width(),car.height());
+        int alpha=(int)(k*245);
+        for(int i=0;i<2;i++){
+            c.save();if(i==1){c.translate(1,0);c.scale(-1,1);}
+            p.setStyle(Paint.Style.FILL);p.setShader(halo);p.setAlpha(alpha);
+            c.save();c.translate(.10f,.46f);c.scale(.17f,.12f);c.drawCircle(0,0,1,p);c.restore();
+            p.setShader(null);p.setStyle(Paint.Style.STROKE);p.setColor(0xffff1a0d);
+            p.setAlpha(alpha);p.setStrokeWidth(.022f);c.drawPath(lamps,p);
+            p.setColor(0xffffdda6);p.setAlpha(alpha);p.setStrokeWidth(.008f);c.drawPath(lamps,p);
+            c.restore();
+        }
+        p.setColor(0xffff250d);p.setAlpha(alpha);p.setStrokeWidth(.015f);
+        c.drawLine(.414f,.24f,.586f,.24f,p);
+        p.setStyle(Paint.Style.FILL);p.setColor(Color.WHITE);c.restore();
+    }
+    private void drawSpeed(Canvas c){
+        float s=wide?146:110, unit=wide?25:21, y=wide?153:130;
+        Paint t=art.text;t.setTypeface(art.bold);t.setColor(art.ink);t.setTextSize(s);
+        if(speed<0){
+            float cy=getHeight()*.155f, gap=wide?11:9, len=wide?40:31;
+            p.setColor(art.ink);p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(wide?12:10);p.setStrokeCap(Paint.Cap.ROUND);
+            c.drawLine(center-gap-len,cy,center-gap,cy,p);
+            c.drawLine(center+gap,cy,center+gap+len,cy,p);
+            p.setStrokeCap(Paint.Cap.BUTT);p.setStyle(Paint.Style.FILL);
+            art.number(c,"km/h",center,cy+(wide?40:34),unit,art.sub,true);
+            return;
+        }
+        t.setTextAlign(Paint.Align.CENTER);
+        float dx=t.measureText(digits)*.5f;
+        t.setTextSize(unit);
+        float x=Math.min(center,getWidth()-dx-t.measureText("km/h")-26);
+        t.setTextSize(s);c.drawText(digits,x,y,t);
+        t.setTextSize(unit);t.setTextAlign(Paint.Align.LEFT);t.setColor(art.sub);
+        c.drawText("km/h",x+dx+12,y-3,t);
+    }
+    private void metrics(Canvas c){
+        if(oil.isEmpty()&&odo.isEmpty())return;
+        Paint t=art.text;t.setTextSize(32);t.setTypeface(art.bold);
+        float a=oil.isEmpty()?0:90+t.measureText(oil);
+        float b=odo.isEmpty()?0:122+t.measureText(odo);
+        float x=center-(a+b+(a*b>0?60:0))*.5f,y=getHeight()-55;
+        if(a>0){
+            art.type(c,"剩余油量",x,y,19,art.sub,false,85);
+            art.number(c,oil,x+90,y,32,art.ink,false);
+            x+=a+30;
+        }
+        if(a*b>0){
+            p.setColor(art.sub);p.setAlpha(92);p.setStrokeWidth(1);
+            c.drawLine(x,y-12,x,y+12,p);x+=30;
+        }
+        if(b>0){
+            art.type(c,"总里程",x,y,19,art.sub,false,65);
+            art.number(c,odo,x+72,y,32,art.ink,false);
+            art.number(c,"km",x+b-40,y+4,20,art.ink,false);
+        }
+    }
+}

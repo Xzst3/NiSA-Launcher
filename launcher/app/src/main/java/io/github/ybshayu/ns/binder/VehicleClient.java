@@ -119,7 +119,7 @@ public final class VehicleClient {
     public final java.util.Set<Integer> seenCodes = new java.util.HashSet<Integer>();
 
     public interface Callback {
-        void onVehicleData(VehicleData d);
+        void onVehicleData(VehicleData d, boolean freshSpeed);
     }
 
     private final IBinder remote;
@@ -406,7 +406,7 @@ public final class VehicleClient {
                 default:
                     break; // hydraulic oil / VDC / EPS / ABS / lane warning: unused
             }
-            if (callback != null) callback.onVehicleData(data);
+            if (callback != null) callback.onVehicleData(data, code == CB_SPEED);
         }
     }
 }

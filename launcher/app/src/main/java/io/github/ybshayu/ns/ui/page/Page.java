@@ -48,15 +48,17 @@ public abstract class Page extends FrameLayout {
     public Page(Context c, String titleText, String subText) {
         super(c);
 
+        boolean expanded = this instanceof SettingsPage || this instanceof WallpaperPage || this instanceof AppsPage;
         GradientDrawable scrim = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x8C05070A, 0xD105070A});
+                expanded ? new int[]{0xb00e1e35,0xf0091628} : new int[]{0x8C05070A, 0xD105070A});
         setBackground(scrim);
 
         LinearLayout wrap = Ui.col(c);
         /* v2.4.4：内页头部（返回 + 标题 + 副标）整行去掉，内容直接贴到顶栏下面。
          * 60 = 顶栏高度，再留 12 的呼吸位；原来 136 会空出 76 的空白。 */
-        wrap.setPadding(30, 72, 30, 20 + DOCK_SPACE);
+        if(expanded)wrap.setPadding(24,60,24,22);
+        else wrap.setPadding(30,72,30,20+DOCK_SPACE);
         addView(wrap, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         /* 头部 */
@@ -149,16 +151,23 @@ public abstract class Page extends FrameLayout {
     /** 面板（内页里的玻璃卡）。 */
     protected FrameLayout panel(Context c) {
         FrameLayout f = Ui.frame(c);
-        f.setTag(Ui.TAG_CARD);
-        f.setBackground(Ui.glass(20f, Palette.card(), Palette.CARD_BD));
+        if(this instanceof SettingsPage || this instanceof WallpaperPage){
+            GradientDrawable pane=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{0xe332465f,0xdb243751,0xd816263c});
+            pane.setCornerRadius(22);f.setBackground(pane);
+        }else{
+            f.setTag(Ui.TAG_CARD);
+            f.setBackground(Ui.glass(20f, Palette.card(), Palette.CARD_BD));
+        }
         f.setPadding(20, 18, 20, 18);
         return f;
     }
 
     /** 面板小标题。 */
     protected TextView panelTitle(Context c, String s) {
-        TextView t = Ui.text(c, s, 14, Palette.TX, true);
-        t.setAlpha(0.6f);
+        boolean large=this instanceof SettingsPage || this instanceof WallpaperPage;
+        TextView t = Ui.text(c, s, large?23:14, Palette.TX, true);
+        if(!large)t.setAlpha(0.6f);
         return t;
     }
 
