@@ -41,9 +41,11 @@ final class ControlSheet extends FrameLayout {
 
     ControlSheet(Context c, HomeScreen home, Prefs prefs,SharedPreferences store){
         super(c);this.home=home;this.prefs=prefs;this.store=store;ctx=c;hub=DataHub.get(c);
+        setBackgroundColor(0x82030b19);
         setVisibility(GONE);
         setOnClickListener(new OnClickListener(){public void onClick(View v){close();}});
         content=Ui.col(c);content.setClickable(true);
+        addView(content);
         content.setBackground(home.controlGlass());content.setPadding(22,12,22,20);
     }
     private void render(){
@@ -77,7 +79,12 @@ final class ControlSheet extends FrameLayout {
     private LinearLayout row(){
         LinearLayout line=Ui.row(ctx);line.setGravity(Gravity.CENTER_VERTICAL);return line;
     }
-    private void add(View v,int height){content.addView(v,Ui.lpm(-1,height,0,0,9,0,0));}
+    private void add(View v,int height){
+        // Keep the extra rhythm controls on-screen at the minimum 720 logical height.
+        boolean compact=mode==APPEARANCE&&home.pageIndex()==2;
+        if(compact)height=height==78?62:height==66?60:Math.min(height,52);
+        content.addView(v,Ui.lpm(-1,height,0,0,compact?7:9,0,0));
+    }
     boolean open(){return getVisibility()==VISIBLE;}
     boolean close(){
         if(!open())return false;
@@ -85,15 +92,17 @@ final class ControlSheet extends FrameLayout {
         return true;
     }
     void show(int type){
-        mode=type;removeAllViews();
+        boolean entering=!open();
+        mode=type;
         boolean modes=type==MODES;
-        setBackgroundColor(type==APPEARANCE?0x26010918:0x82030b19);
         int gravity=modes?Gravity.CENTER:Gravity.RIGHT|Gravity.TOP;
         int width=modes?932:490;
-        addView(content,Ui.flpm(width,-2,gravity,0,modes?0:54,modes?0:22,0));
+        content.setLayoutParams(Ui.flpm(width,-2,gravity,0,modes?0:54,modes?0:22,0));
         render();
         setVisibility(VISIBLE);bringToFront();
-        content.setTranslationY(-10);content.animate().translationY(0).setDuration(160).start();
+        if(entering){
+            content.setTranslationY(-10);content.animate().translationY(0).setDuration(160).start();
+        }
         refresh();
     }
     private LinearLayout line(String icon,String text){
@@ -164,10 +173,10 @@ final class ControlSheet extends FrameLayout {
         toggleRow(IconPaths.WIFI,"Wi-Fi","show.wifi",store.getBoolean("wifi",true));
         LinearLayout links=row();
         action(links,StatusBar.CONTROLS,"桌面外观",0,new OnClickListener(){public void onClick(View v){
-            close();home.actions.onOpenHome();home.options();
+            home.actions.onOpenHome();home.options();
         }});
         action(links,SCREEN,"屏幕模式",1,new OnClickListener(){public void onClick(View v){
-            close();home.actions.onOpenHome();home.modes();
+            home.actions.onOpenHome();home.modes();
         }});
         add(links,64);
     }
@@ -219,13 +228,26 @@ final class ControlSheet extends FrameLayout {
             TextView btn=label(count+" 格",19,ink);
             options[i]=btn;btn.setGravity(Gravity.CENTER);
             btn.setOnClickListener(new OnClickListener(){public void onClick(View v){
-                home.dockSlots(count);markSlots(options);
+                home.dockSlots(count);markChoice(options,home.dockSlots()-5);
             }});
             bar.addView(btn,Ui.lpm(114,46,0,10,0,0,0));
         }
-        markSlots(options);add(bar,58);
+        markChoice(options,home.dockSlots()-5);add(bar,58);
         if(page==1)toggleRow(IconPaths.CAR,"油量与里程","metrics",store.getBoolean("metrics",true));
         if(page==2){
+            LinearLayout rhythm=line("M4 9V15 M8 5V19 M12 8V16 M16 3V21 M20 8V16","封面律动");
+            final String[] names={"关闭","波形","音柱"};
+            final TextView[] choices=new TextView[names.length];
+            for(int i=0;i<names.length;i++){
+                final int style=i;
+                TextView btn=label(names[i],18,ink);
+                choices[i]=btn;btn.setGravity(Gravity.CENTER);
+                btn.setOnClickListener(new OnClickListener(){public void onClick(View v){
+                    home.setCoverRhythm(style);markChoice(choices,home.coverRhythm());
+                }});
+                rhythm.addView(btn,Ui.lpm(78,44,0,6,0,0,0));
+            }
+            markChoice(choices,home.coverRhythm());add(rhythm,52);
             toggleRow(IconPaths.IMG,"壁纸动效","motion",store.getBoolean("motion",true));
             toggleRow("M5 10L12 17L19 10 M3 4H21","自动收起底栏","autoHide",store.getBoolean("autoHide",true));
             toggleRow(SCREEN,"时钟靠右","right",store.getBoolean("right",false));
@@ -236,9 +258,9 @@ final class ControlSheet extends FrameLayout {
         action(line,IconPaths.GEAR,"设置",1,new OnClickListener(){public void onClick(View v){close();home.actions.onOpenSettings();}});
         add(line,62);
     }
-    private void markSlots(TextView[] options){
+    private void markChoice(TextView[] options,int selected){
         for(int i=0;i<options.length;i++){
-            boolean active=home.dockSlots()==5+i;
+            boolean active=i==selected;
             options[i].setSelected(active);
             options[i].setTextColor(active?WHITE:ink);
             options[i].setBackground(HomeMenu.feedback(active?0xff276ac0:light?0x14132440:0x18ffffff,0xff4489d6,15));

@@ -2,7 +2,10 @@ package io.github.ybshayu.ns.ui.home;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Shader;
 import android.graphics.RectF;
 import android.media.audiofx.Visualizer;
 import android.os.Handler;
@@ -17,6 +20,12 @@ final class SpectrumView extends View {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF bar=new RectF();
     private final float[] heights=new float[SpectrumBands.COUNT];
+    private final float[] frame=new float[SpectrumBands.COUNT];
+    private final CoverRhythm rhythm=new CoverRhythm();
+    private final Paint wave=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path curve=new Path();
+    private final Paint column=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int mode=CoverRhythm.CARD;
     private boolean requested,attached,signal;
     private long lastFrame;
     private Handler worker;
@@ -25,9 +34,15 @@ final class SpectrumView extends View {
     SpectrumView(Context c,CockpitArt art,NowPlaying player){
         super(c);this.art=art;this.player=player;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        wave.setStyle(Paint.Style.STROKE);wave.setStrokeJoin(Paint.Join.ROUND);
+        wave.setShader(new LinearGradient(0,0,CoverRhythm.WIDTH,0,
+                new int[]{0x0049e5fa,0xff3acbfa,0xff92f9ff,0xffe2deff,0xffa389ff,0x00e687ff},
+                null,Shader.TileMode.CLAMP));
+        column.setColor(0xfffffcf5);column.setStrokeWidth(4);column.setStrokeCap(Paint.Cap.ROUND);
     }
-    void active(boolean enabled){
-        requested=enabled;
+    void active(boolean enabled,int style){
+        if(mode!=style){mode=style;invalidate();}
+        requested=enabled&&style!=CoverRhythm.OFF;
         sync();
     }
     @Override protected void onAttachedToWindow(){
@@ -124,22 +139,57 @@ final class SpectrumView extends View {
     }
 
     @Override protected void onDraw(Canvas c){
-        RectF track=player.progressTrack();
-        if(track.isEmpty()||current==null)return;
-        float max=player.spectrumHeight();
-        if(max<6)return;
-        float step=track.width()/heights.length,half=step*.30f,bottom=track.top-6;
-        paint.setColor(art.ink);paint.setAlpha(165);
+        if(current==null||mode==CoverRhythm.OFF)return;
+        long time;
         synchronized(heights){
             if(!signal||SystemClock.uptimeMillis()-lastFrame>520)return;
-            for(int i=0;i<heights.length;i++){
-                float h=heights[i]*max;
-                if(h<1)continue;
-                // Keep FFT bins in ascending order and display the bass on the right.
-                float x=track.right-(i+.5f)*step;
-                bar.set(x-half,bottom-h,x+half,bottom);
-                c.drawRoundRect(bar,half,half,paint);
+            System.arraycopy(heights,0,frame,0,frame.length);
+            time=lastFrame;
+        }
+        if(mode==CoverRhythm.WAVE)drawWave(c,time);
+        else if(mode==CoverRhythm.BARS)drawBars(c);
+        else drawCard(c);
+    }
+
+    private void drawWave(Canvas c,long time){
+        rhythm.prepare(frame,time);
+        float center=getHeight()*.5f;
+        for(int n=0;n<CoverRhythm.LAYERS;n++){
+            boolean outer=n==0||n==CoverRhythm.LAYERS-1;
+            wave.setStrokeWidth(outer?2.2f:1f);
+            wave.setAlpha(n==0?245:outer?204:26+3*Math.abs(7-2*n));
+            curve.rewind();curve.moveTo(0,center);
+            for(int i=1;i<=CoverRhythm.STEPS;i++){
+                curve.lineTo((float)getWidth()*i/CoverRhythm.STEPS,center+rhythm.offset(n,i));
             }
+            c.drawPath(curve,wave);
+        }
+    }
+
+    private void drawBars(Canvas c){
+        float center=getHeight()*.5f;
+        for(int i=0;i<CoverRhythm.BARS_COUNT;i++){
+            float u=(float)i/(CoverRhythm.BARS_COUNT-1);
+            float x=4+(getWidth()-8)*u,h=CoverRhythm.barHeight(frame,u);
+            column.setAlpha(156+Math.round(99*u));
+            c.drawLine(x,center-h,x,center+h,column);
+        }
+    }
+
+    private void drawCard(Canvas c){
+        RectF track=player.progressTrack();
+        if(track.isEmpty())return;
+        float max=player.spectrumHeight();
+        if(max<6)return;
+        float step=track.width()/frame.length,half=step*.30f,bottom=track.top-6;
+        paint.setColor(art.ink);paint.setAlpha(165);
+        for(int i=0;i<frame.length;i++){
+            float h=frame[i]*max;
+            if(h<1)continue;
+            // Keep FFT bins in ascending order and display the bass on the right.
+            float x=track.right-(i+.5f)*step;
+            bar.set(x-half,bottom-h,x+half,bottom);
+            c.drawRoundRect(bar,half,half,paint);
         }
     }
 }

@@ -47,6 +47,8 @@ public final class HomeScreen extends FrameLayout {
     private final DriveView drive;
     private final NowPlaying music;
     private final SpectrumView spectrum;
+    private final CockpitLayout.Box rhythmBox=new CockpitLayout.Box();
+    private int coverRhythm;
     private final ForecastView forecast;
     final AppStrip strip;
     private boolean pinning;
@@ -64,6 +66,7 @@ public final class HomeScreen extends FrameLayout {
     public HomeScreen(Context c,AppRepo repo,Prefs prefs,StatusBar inner){
         super(c);this.prefs=prefs;this.inner=inner;
         store=c.getSharedPreferences("cockpit",Context.MODE_PRIVATE);
+        coverRhythm=CoverRhythm.preference(store.getInt("coverRhythm",CoverRhythm.WAVE));
         hub=DataHub.get(c);art=new CockpitArt(c);
         photo=new CoverPhoto(c);addView(photo);
         glass=new GlassLayer(c,layout,photo);addView(glass);
@@ -222,8 +225,15 @@ public final class HomeScreen extends FrameLayout {
         strip.setVisibility(shown?VISIBLE:GONE);strip.configure(page,art.ink);
         header.refresh();refresh();requestLayout();
     }
+    int coverRhythm(){return coverRhythm;}
+    void setCoverRhythm(int value){
+        coverRhythm=CoverRhythm.preference(value);
+        store.edit().putInt("coverRhythm",coverRhythm).apply();
+        updateSpectrum();
+    }
     private void updateSpectrum(){
-        spectrum.active(running&&page>=0&&page!=2&&getVisibility()==VISIBLE&&hub.now.playing);
+        spectrum.active(running&&page>=0&&getVisibility()==VISIBLE&&hub.now.playing,
+                page==2?coverRhythm:CoverRhythm.CARD);
     }
     public void refresh(){
         updateSpectrum();
@@ -250,7 +260,9 @@ public final class HomeScreen extends FrameLayout {
         if(hasMenu())menu.measure(exact(w),exact(h));
         if(page!=2)indicators.measure(MeasureSpec.makeMeasureSpec(260,MeasureSpec.AT_MOST),exact(layout.status));
         header.measure(exact(page==2?w:340),exact(page==2?(bar?layout.dock.y:h):layout.status));
-        measureBox(drive,layout.car);measureBox(music,layout.audio);measureBox(spectrum,layout.audio);measureBox(forecast,layout.weather);
+        measureBox(drive,layout.car);measureBox(music,layout.audio);measureBox(forecast,layout.weather);
+        if(page==2)CoverRhythm.place(rhythmBox,w,h,header.right);
+        measureBox(spectrum,page==2?rhythmBox:layout.audio);
         int start=page==2?layout.audio.right()+20:layout.dock.x;
         if(strip.getVisibility()!=GONE)strip.measure(exact(layout.dock.right()-start),exact(layout.dock.h));
         setMeasuredDimension(w,h);
@@ -258,7 +270,8 @@ public final class HomeScreen extends FrameLayout {
     protected void onLayout(boolean changed,int l,int t,int r,int b){
         photo.layout(0,0,r-l,b-t);glass.layout(0,0,r-l,b-t);
         if(hasMenu())menu.layout(0,0,r-l,b-t);
-        place(drive,layout.car);place(forecast,layout.weather);place(music,layout.audio);place(spectrum,layout.audio);
+        place(drive,layout.car);place(forecast,layout.weather);place(music,layout.audio);
+        place(spectrum,page==2?rhythmBox:layout.audio);
         int start=page==2?layout.audio.right()+20:layout.dock.x;
         if(strip.getVisibility()!=GONE)strip.layout(start,layout.dock.y,layout.dock.right(),layout.dock.bottom());
         header.layout(0,0,header.getMeasuredWidth(),header.getMeasuredHeight());
@@ -345,7 +358,7 @@ public final class HomeScreen extends FrameLayout {
         protected void onDraw(Canvas c){
             int width=getWidth(),h=HomeScreen.this.getHeight();
             if(page==2){
-                float x=right?width-505:72,y=h*.51f;
+                float x=CoverRhythm.clockX(width,right),y=CoverRhythm.clockY(h);
                 art.text.setShadowLayer(6,1,2,0x86000000);
                 art.number(c,fullDate,x+7,y-114,20,0xfffffaf1,false);
                 art.number(c,clock,x,y-8,145,0xfffff6ec,false);
