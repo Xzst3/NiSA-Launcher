@@ -7,6 +7,8 @@ final class SpectrumBands {
     static final int COUNT=32;
     private final int[] edge=new int[COUNT+1];
     final float[] levels=new float[COUNT];
+    // Unsquashed magnitudes retain attack and dynamic range for the cover wave.
+    final float[] magnitudes=new float[COUNT];
     private final int size;
 
     SpectrumBands(int size,int rateHz){
@@ -21,7 +23,7 @@ final class SpectrumBands {
 
     boolean update(byte[] fft){
         if(fft==null||fft.length!=size||size<2*(COUNT+1)){
-            Arrays.fill(levels,0);return false;
+            Arrays.fill(levels,0);Arrays.fill(magnitudes,0);return false;
         }
         boolean signal=false;
         for(int i=0;i<COUNT;i++){
@@ -30,7 +32,9 @@ final class SpectrumBands {
                 int re=fft[2*bin],im=fft[2*bin+1];
                 peak=Math.max(peak,re*re+im*im);
             }
-            float target=peak<2?0:Math.min(1f,(float)(Math.log1p(Math.sqrt(peak))/4.2));
+            double amplitude=peak<2?0:Math.sqrt(peak);
+            magnitudes[i]=(float)(amplitude/128);
+            float target=Math.min(1f,(float)(Math.log1p(amplitude)/4.2));
             if(target>0)signal=true;
             levels[i]+=(target-levels[i])*(target>levels[i]?.78f:.35f);
         }

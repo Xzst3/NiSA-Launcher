@@ -168,7 +168,6 @@ public class SettingsPage extends Page {
         c1.addView(weatherRow(c));
         c1.addView(lockRow(c));
         c1.addView(rowToggle(c, 0, "导航时压暗壁纸", "导航运行时降低背景亮度"));
-        c1.addView(link(c, "场景助手", "设置自动操作", 1));
 
         /* 飞行日志 */
         LinearLayout c2 = section(c, main, 4);

@@ -24,19 +24,16 @@ import io.github.ybshayu.ns.data.DataHub;
 import io.github.ybshayu.ns.data.Prefs;
 import io.github.ybshayu.ns.data.DynamicWallpaperStore;
 import io.github.ybshayu.ns.ui.DynamicWallpaperView;
-import io.github.ybshayu.ns.data.ScenarioEngine;
 import io.github.ybshayu.ns.preview.TrafficReplay;
 import io.github.ybshayu.ns.ui.Palette;
 import io.github.ybshayu.ns.ui.ScalingRoot;
 import io.github.ybshayu.ns.ui.Ui;
 import io.github.ybshayu.ns.ui.WallpaperView;
-import io.github.ybshayu.ns.ui.home.DockBar;
 import io.github.ybshayu.ns.ui.home.StatusBar;
 import io.github.ybshayu.ns.ui.home.HomeScreen;
 import io.github.ybshayu.ns.ui.home.LauncherStage;
 import io.github.ybshayu.ns.ui.page.AppsPage;
 import io.github.ybshayu.ns.ui.page.Page;
-import io.github.ybshayu.ns.ui.page.ScenarioPage;
 import io.github.ybshayu.ns.ui.page.SettingsPage;
 import io.github.ybshayu.ns.ui.page.WallpaperPage;
 
@@ -56,9 +53,8 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     /* v2.5.7：取消方控后「方向盘按键」页整页删除，内页从 5 个变 4 个，索引整体 -1。 */
     private static final int PAGE_APPS = 0;
     private static final int PAGE_WALLPAPER = 1;
-    private static final int PAGE_SCENARIO = 2;
-    private static final int PAGE_SETTINGS = 3;
-    private static final int PAGE_COUNT = 4;
+    private static final int PAGE_SETTINGS = 2;
+    private static final int PAGE_COUNT = 3;
 
     private DataHub hub;
     private Prefs prefs;
@@ -71,18 +67,11 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     private boolean wallpaperResumed;
     private HomeScreen home;
     private TrafficReplay trafficReplay;
-    private DockBar dock;
-    /* v2.2.0：顶栏挂在 stage 层（页面之上、toast 之下），所有页面常驻。 */
     private StatusBar statusBar;
     private TextView toast;
-    /* v2.1.1：超速边缘红光层（纯显示，见 EdgeFlashView）。 */
-    private io.github.ybshayu.ns.ui.EdgeFlashView edgeFlash;
     /* v1.0.2 规范第 1 项：卡片主页两侧上滑弹出的四应用快捷面板（挂 stage，toast 之下）。 */
     private io.github.ybshayu.ns.ui.home.QuickPanel quickPanel;
 
-    /* Dock 几何：内页常驻，所以放在 Activity 的 stage 层（页面之上、toast 之下）。
-     * 内页底部要给 Dock 让出位置，见 ui/page/Page 的 wrap 内边距。 */
-    private static final int DOCK_MARGIN = 26;
     /**
      * v2.7.4：顶栏改用「先保证背景、再固定白字」，不再是"猜字色"。
      *
@@ -100,9 +89,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     private static final double CUSTOM_SCRIM = 0.78;
     /** 顶栏补黑的强度上限（再深就明显发黑了）。 */
     private static final double SCRIM_MAX = 0.55;
-
-    private static final int DOCK_BOTTOM = 16;
-    private static final int DOCK_HEIGHT = 72;
 
     private final Page[] pages = new Page[PAGE_COUNT];
     private int current = -1;
@@ -209,8 +195,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     private boolean navDimShown;
     private String loadedDayPath = "", loadedNightPath = "";
 
-    private ScenarioEngine scenarios;
-
     /* v1.7.7：方控昼夜键的"手动覆盖"。按键直接翻转主题；
      * 本项目的昼夜还受"壁纸模式 + 灯光 + 时段"三路影响，所以手动翻转要能被记住，
      * 但又必须在**灯光真的变化**时让位，见 tick 里的灯光变化检测。 */
@@ -224,7 +208,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         public void run() {
             updateClock();
             requestRefresh();
-            if (scenarios != null) scenarios.onTick(hub);   // 场景助手（每秒判一次）
             main.postDelayed(this, 1000);
         }
     };
@@ -279,7 +262,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         }
 
         /* v2.4.5：调试用 —— `--ei openPage N` 直接打开指定内页
-         * （v2.5.7 起内页改编号：0 应用 / 1 壁纸 / 2 场景 / 3 设置；99 = 壁纸+选择器）。
+         * （0 应用 / 1 壁纸 / 2 设置，99 = 壁纸+选择器）。
          * 手机上没有 adb 点击权限时用它截图核对内页布局。 */
         if (getIntent() != null && getIntent().hasExtra("openPage")) {
             final int pg = getIntent().getIntExtra("openPage", -1);
@@ -336,7 +319,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 public void onHomePage(int page) {
                     showPage(-1);
                     home.setPage(page, true);
-                    updateDockVisibility();
                     updateTopbarTheme();
                     refresh();
                 }
@@ -349,10 +331,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         if (forcePage >= 0 && forcePage <= 2) {
             home.setPage(forcePage, false);
             prefs.setHomePage(forcePage);
-            /* v2.7.15：setPage(..., false) 不触发 onPageChanged，Dock 会停在初始 GONE。
-             * 之前用这个调试入口验「信息页要有 Dock」会得到假结论（以为回归了），
-             * 必须在这里补一次 —— 正常滑页路径由 onPageChanged 负责。 */
-            updateDockVisibility();
         }
 
         /* 验收辅助：--ei fakeSource 1(FM) / 2(USB) 注入假数据，让手机也能看到
@@ -369,16 +347,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         /* v2.7.21：内存采样在启动 3 秒后先记一条，之后每 60 秒一条。
          * onDestroy 里的 removeCallbacksAndMessages(null) 会一并清掉。 */
         main.postDelayed(memTask, 3000L);
-
-        /* 验收辅助：--ez edgeflash true 直接触发一次超速边缘红光。
-         * 场景引擎在测试手机上被 ACC 门挡住（无车辆 binder），只能这样在台架上验证。 */
-        if (getIntent() != null && getIntent().getBooleanExtra("edgeflash", false)) {
-            main.postDelayed(new Runnable() {
-                public void run() {
-                    if (edgeFlash != null) edgeFlash.flash();
-                }
-            }, 2500);
-        }
 
         /* 验收辅助：--ez route true 触发回家流程，并在 200ms 后再触发一次——
          * 飞行日志里应只出现一条“回家”记录，用于验证 1.5s 防抖。 */
@@ -406,11 +374,12 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 requestRefresh();
             }
         });
+        lastLightsForManual = hub.car.lights;
         hub.addCarListener(new DataHub.CarListener() {
             public void onCar() {
                 /* v2.1.0：灯光字节一变，立即清掉手动昼夜覆盖并重刷壁纸，
                  * 不再等 tick 的 1 秒轮询（用户要求“切灯就立即跟随”）。 */
-                if (hub.car.lights != lastLightsForManual) {
+                if (hub.car.lights >= 0 && hub.car.lights != lastLightsForManual) {
                     lastLightsForManual = hub.car.lights;
                     manualNight = null;
                     applyWallpaper(false);
@@ -442,33 +411,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         /* v2.1.0：车道推荐已改成只信 13012 的 trafficLaneAdvised，
          * 不再需要后台扫描 84 张 land_N 图片判断“红色占比”，启动时省掉这次扫描。 */
 
-        /* 场景助手引擎：只做本车真做得到的事（见 ScenarioEngine 的注释） */
-        scenarios = new ScenarioEngine(prefs, new ScenarioEngine.Ui() {
-            public void toast(String msg) {
-                HomeActivity.this.toast(msg);
-            }
-
-            public void toastBig(String msg) {
-                HomeActivity.this.toastBig(msg);
-            }
-
-            public void openAmap() {
-                openApp(Apps.ALL[0]);
-            }
-
-            public void pauseMusic() {
-                hub.musicPause();
-            }
-
-            public void flashOverspeed() {
-                if (edgeFlash != null) edgeFlash.flash();
-            }
-
-            public void log(String msg) {
-                hub.logPublic("SCN", msg);
-            }
-        });
-
         applyWallpaper(true);
         showPage(-1);
         updateClock();
@@ -495,7 +437,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         if (page >= 0 && page <= 2) {
             showPage(-1);
             home.setPage(page, true);
-            updateDockVisibility();
             updateTopbarTheme();
         }
         trafficReplay.handleIntent(intent);
@@ -701,11 +642,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 updateWallpaperPlayback();
                 /* v1.0.2：面板只属于卡片页；主页间切换（顶栏长按等路径）也收起 */
                 if (quickPanel != null && quickPanel.isShowing()) quickPanel.dismiss();
-                /* v2.3.8：Dock 显隐统一走 updateDockVisibility()。
-                 * 注意这里收到的 index 是**主页序号 0/1/2**（卡片页/信息页/极简页），
-                 * 不是内页索引 —— v2.3.3 曾误用 `index >= 0`，导致滑一次冒一次 Dock。 */
-                updateDockVisibility();
-                /* v2.2.0：极简页昼间是浅色纸底，顶栏文字要转深色。 */
                 updateTopbarTheme();
                 /* v1.0.2 第 6 项：设置页锁定行的副文字跟随当前主页。 */
                 refreshHomeLockDesc();
@@ -720,22 +656,9 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         /* 内页 */
         buildPages();
 
-        /* v2.2.0：顶栏加在内页之后 → 盖在内页之上；在 Dock 之前 → Dock 仍能点。
-         * 这样主页（含极简页）和 5 个内页都常驻顶栏，不会再被 HomeScreen 的 GONE 带走。 */
-        stage.addView(statusBar, Ui.flpm(FrameLayout.LayoutParams.MATCH_PARENT, 60,
+        stage.addView(statusBar, Ui.flpm(FrameLayout.LayoutParams.MATCH_PARENT, StatusBar.HEIGHT,
                 Gravity.TOP, 0, 0, 0, 0));
 
-        /* Dock：加在内页之后 → 盖在内页之上，任何页面都看得见、点得到。
-         * toast 在它之后添加，仍然是最上层。 */
-        buildDock();
-
-        /* v2.1.1：超速边缘红光层——盖在 Dock 之上、toast 之下，纯显示、不拦截触摸。 */
-        edgeFlash = new io.github.ybshayu.ns.ui.EdgeFlashView(this);
-        stage.addView(edgeFlash, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        /* v1.0.2 第 1 项：快捷面板——卡片主页两侧上滑唤出，GONE 时不拦任何触摸；
-         * 挂在 edgeFlash 之上、toast 之下，收起那次点击由它自己的 scrim 消费。 */
         quickPanel = new io.github.ybshayu.ns.ui.home.QuickPanel(this, appRepo, prefs);
         quickPanel.setListener(new io.github.ybshayu.ns.ui.home.QuickPanel.Listener() {
             public void onQuickApp(String pkg, String label) {
@@ -761,49 +684,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM, 0, 0, 0, 200));
     }
 
-    /**
-     * 常驻 Dock（v1.6.0）。
-     *
-     * 以前 Dock 挂在 HomeScreen 里，进内页就跟着主页一起隐藏；现在挂在 stage 上，
-     * 内页也一直可见——车机上"回首页 / 切页面 / 控制音乐"这三件事任何一屏都该够得着。
-     * 内页内容给 Dock 让位（见 Page 的底部内边距），不会互相压住。
-     */
-    private void buildDock() {
-        dock = new DockBar(this);
-        dock.setListener(new DockBar.Listener() {
-            public void onMusicToggle() {
-                hub.musicPlayPause();
-                refresh();
-            }
-
-            public void onPrev() {
-                hub.musicPrev();
-            }
-
-            public void onNext() {
-                hub.musicNext();
-            }
-
-            public void onGoHome() {
-                startAmapRoute(true);
-            }
-
-            public void onGoCompany() {
-                startAmapRoute(false);
-            }
-
-            public void onSeek(float ratio) {
-                DataHub.Music m = hub.now;
-                if (m.durationMs > 0) {
-                    hub.seekTo((long) (ratio * m.durationMs));
-                    refresh();
-                }
-            }
-        });
-        stage.addView(dock, Ui.flpm(FrameLayout.LayoutParams.MATCH_PARENT, DOCK_HEIGHT,
-                Gravity.BOTTOM, DOCK_MARGIN, 0, DOCK_MARGIN, DOCK_BOTTOM));
-    }
-
     private void buildPages() {
         Page.Host host = new Page.Host() {
             public void onBack() {
@@ -821,12 +701,10 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
 
         final AppsPage ap = new AppsPage(this, appRepo, prefs, home.windowGlass());
         final WallpaperPage wp = new WallpaperPage(this);
-        final ScenarioPage sp = new ScenarioPage(this);
         final SettingsPage stp = new SettingsPage(this);
 
         pages[PAGE_APPS] = ap;
         pages[PAGE_WALLPAPER] = wp;
-        pages[PAGE_SCENARIO] = sp;
         pages[PAGE_SETTINGS] = stp;
 
         ap.setListener(new AppsPage.Listener() {
@@ -852,6 +730,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
             }
 
             public void onModeChanged(int mode) {
+                manualNight = null;
                 applyWallpaper(true);
             }
 
@@ -859,8 +738,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 HomeActivity.this.toast(msg);
             }
         });
-
-        sp.bind(prefs);
 
         stp.bind(prefs);
         /* v1.0.2 第 6 项：锁定行副文字首次填充（构造期 home 尚未建好，只能延后）。 */
@@ -886,10 +763,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
 
             public void onOpenPage(int which) {
                 switch (which) {
-                    /* v2.5.7：case 0（方向盘按键页）随方控一起删除。 */
-                    case 1:
-                        showPage(PAGE_SCENARIO);
-                        break;
                     case 3:
                         showPage(-1);
                         home.modes();
@@ -929,25 +802,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         if (toast != null) toast.bringToFront();
     }
 
-    /**
-     * v2.3.8：Dock 显隐的**唯一判定处**（之前散落两处，导致连着两次改错）。
-     *
-     * <p>用户 2026-11-07 明确的口径：
-     * <ul>
-     *   <li><b>5 个内页</b>（current ≥ 0）：要 Dock</li>
-     *   <li><b>信息页</b>（pageIndex = 1）：<b>要</b> Dock</li>
-     *   <li><b>卡片主页</b>（pageIndex = 0）：不要 —— 音乐信息已经做成音乐卡</li>
-     *   <li><b>极简页</b>（pageIndex = 2）：不要 —— 三张竖卡铺满整屏</li>
-     * </ul>
-     * 注意两个 index 语义不同：`current` 是**内页**索引（-1 = 在某个主页），
-     * `home.pageIndex()` 是**主页**序号（0/1/2）。别再混用。
-     */
-    private void updateDockVisibility() {
-        if (dock == null) return;
-        boolean onInnerPage = current == PAGE_SCENARIO;
-        dock.setVisibility(onInnerPage ? View.VISIBLE : View.GONE);
-    }
-
     private void showPage(int index) {
         if (home != null && index >= 0) home.dismissMenu();
         current = index;
@@ -959,7 +813,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         home.setVisibility(index < 0 ? View.VISIBLE : View.GONE);
         home.running(index < 0 && wallpaperResumed);
         updateWallpaperPlayback();
-        updateDockVisibility();
         /* v2.2.0：顶栏页面高亮 + 极简页浅底适配。 */
         updateTopbarTheme();
         // 离开应用页时收起卸载浮层，防误长按跨页残留
@@ -1075,7 +928,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
      *
      * <p>定位要说清楚：这层**不是**用来保证可读性的（那是 applyTopLuma 的活），
      * 只是导航时把背景压暗、减少干扰。所以是平铺 30% 黑而不是渐变。
-     * 层级在 stage 里紧跟壁纸之后，内页/顶栏/Dock 全在它上面，天然不受影响。
+     * 层级在 stage 里紧跟壁纸之后，内页/顶栏 全在它上面，天然不受影响。
      */
     private void applyNavDim() {
         if (navDimLayer == null) return;
@@ -1232,7 +1085,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         if (home == null) return;
         long t0 = SystemClock.elapsedRealtime();
         home.refresh();
-        if (current >= 0) updateDock();
         applyNavDim();
 
         if (pages[PAGE_SETTINGS] != null && pages[PAGE_SETTINGS].getVisibility() == View.VISIBLE) {
@@ -1270,32 +1122,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         }
         if (w.loading) return head + " · 获取中…";
         return head + " · 暂无数据（点开可手动选城市）";
-    }
-
-    /** Dock 的音乐区（原来在 HomeScreen 里，Dock 搬到 Activity 后跟着搬）。 */
-    private void updateDock() {
-        if (dock == null) return;
-        DataHub.Music m = hub.now;
-        // 歌手后面拼专辑名（本车 A2DP 会推 album 字段）。
-        // 两者各自可能为空，用 " · " 拼接时要跳过空项，否则会出现「· 清流」这种前导分隔符。
-        StringBuilder ab = new StringBuilder();
-        if (m.source != 1 && m.artist != null && m.artist.length() > 0) ab.append(m.artist);
-        if (m.source != 1 && m.album != null && m.album.length() > 0) {
-            if (ab.length() > 0) ab.append(" · ");
-            ab.append(m.album);
-        }
-        dock.setMusic(m.title, ab.toString(), m.playing);
-        dock.setLyric(m.lyricLine);
-        /* v2.8.0：FM 没有进度概念 → 传 -1 让 Dock 把进度条整条隐藏。
-         * USB 有回调推的真实进度；蓝牙继续用估算（progressSec 内部区分）。 */
-        if (m.source == 1 || m.durationMs <= 0) {
-            dock.setProgress(-1f);
-        } else {
-            int dur = (int) (m.durationMs / 1000L);
-            int pos = m.progressSec();
-            dock.setProgress(dur > 0 ? Math.min(1f, pos / (float) dur) : 0f);
-        }
-        dock.setMusicConnected(m.hasData() || m.playing || m.durationMs > 0);
     }
 
     /** 手动刷天气（出行卡点提示 / 设置页按钮）。 */
@@ -1356,8 +1182,13 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
          * 不能是 ThemeState.isNight()——后者与壁纸可能不一致，会导致"点一下没反应"。 */
         boolean night = !effectiveNight();
         manualNight = night;
-        prefs.setWallpaperMode(Prefs.WP_AUTO);   // 回到自动档：手动切完，灯光还能接管
-        ThemeState.setNight(night);
+        if (prefs.getWallpaperMode() != Prefs.WP_AUTO) {
+            prefs.setWallpaperMode(Prefs.WP_AUTO);
+            ((WallpaperPage) pages[PAGE_WALLPAPER]).refreshMode();
+        }
+        // A scheduled or forced wallpaper can differ from ThemeState at startup.
+        // Its first toggle may be a no-op for ThemeState, but still changes the UI.
+        if (!ThemeState.setNight(night)) onThemeChanged(night);
         statusBar.pulseDayNight();
         toast(night ? "已切换：夜间模式" : "已切换：日间模式");
     }
@@ -1482,7 +1313,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         }
         applyWallpaper(false);
         applyColors();   // 昼夜可能换了另一套用户配色
-        updateTopbarTheme();   // v2.2.0：昼夜图标 + 极简页浅底深浅切换
     }
 
     /* ================= 用户配色 ================= */
@@ -1501,8 +1331,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         int newHome = Palette.homeTxt();
         int newPage = Palette.pageTxt();
         Ui.retintText(home, lastHomeTxt, newHome);
-        // Dock 常驻在 stage 上（不在 home 里），所以单独刷一遍
-        if (dock != null) Ui.retintText(dock, lastHomeTxt, newHome);
         lastHomeTxt = newHome;
         for (Page p : pages) {
             if (p != null) Ui.retintText(p, lastPageTxt, newPage);
@@ -1620,10 +1448,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
      * 判"DOWN 落在哪"，必须存一份。应用条让路判定用它。 */
     private float rawDownX;
     private boolean pageFired;
-    /* Dock 常驻之后，落在 Dock 上的手势不再算"翻页"——否则在 Dock 上横滑
-     * （比如拖进度条）会顺手把页面翻走。 */
-    private final android.graphics.Rect dockHit = new android.graphics.Rect();
-    private boolean downOnDock;
     /** 手势用的屏幕宽度（阈值都按它的比例算），见 dispatchTouchEvent 里的说明。 */
     private float gestureW;
     /* v1.0.2 第 1 项：两侧上滑快捷面板。起点落在左右两侧加宽触发带（设计宽 15%）
@@ -1633,6 +1457,14 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     private static final float QUICK_BAND_FRAC = 0.15f;   // 触发带 = 屏宽 15%
     private static final float QUICK_DY_FRAC = 0.14f;     // 上滑距离 = 屏高 14%
     private static final float QUICK_H = 720f;            // 设计高（竖向阈值分母）
+
+    // End the original press before navigating, even if the destination hides it.
+    // Otherwise a pending long-press callback can open the old page's menu.
+    private void cancelChildPress(android.view.MotionEvent ev) {
+        android.view.MotionEvent cancel = android.view.MotionEvent.obtain(ev);
+        cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
+        try { super.dispatchTouchEvent(cancel); } finally { cancel.recycle(); }
+    }
 
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
@@ -1652,9 +1484,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 pageDownX = ev.getX();
                 pageDownY = ev.getY();
                 rawDownX = ev.getRawX();
-                downOnDock = dock != null && dock.getVisibility() == View.VISIBLE
-                        && dock.getGlobalVisibleRect(dockHit)
-                        && dockHit.contains((int) ev.getRawX(), (int) ev.getRawY());
                 /* 边缘手势的判定必须用**设计坐标**：ScalingRoot 把 1280x720 设计空间
                  * 缩放到实屏（1920x1080 上的 1.5 倍），Activity 收到的 ev.getX() 已经是
                  * 缩放后的值。原来直接拿它跟 EDGE_PX=48 比，1920 宽的实屏上 x<48 只对应
@@ -1693,22 +1522,23 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 }
                 break;
             case android.view.MotionEvent.ACTION_MOVE:
+                if (edgeFired || pageFired || quickFired) return true;
                 // The child that received DOWN owns horizontal movement, even outside its bounds.
                 // Keep vertical pulls available to the side panels and status bar.
                 if (current < 0 && home.touchingPlayer() &&
                         (home.seeking() || Math.abs(ev.getX()-pageDownX)>=Math.abs(ev.getY()-pageDownY))) {
                     return super.dispatchTouchEvent(ev);
                 }
-                // A downward pull from the custom bar opens the same controls on every page.
+                // The fullscreen cover has no top bar or pull-down controls.
                 if (!pageFired && !edgeFired && !quickFired && home!=null &&
                         (quickPanel==null || !quickPanel.isShowing())) {
                     float height=getWindow().getDecorView().getHeight();
                     float scale=Math.min(gestureW/1280f,height/720f);
-                    if(pageDownY<=60f*scale && ev.getY()-pageDownY>65f*scale &&
+                    if(pageDownY<=StatusBar.HEIGHT*scale && ev.getY()-pageDownY>65f*scale &&
                             ev.getY()-pageDownY>Math.abs(ev.getX()-pageDownX)*1.5f) {
-                        android.view.MotionEvent cancel=android.view.MotionEvent.obtain(ev);
-                        cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
-                        super.dispatchTouchEvent(cancel);cancel.recycle();pageFired=true;
+                        cancelChildPress(ev);
+                        pageFired=true;
+                        // A pull on the fullscreen cover must not become a tap on its dock.
                         home.controls();return true;
                     }
                 }
@@ -1729,11 +1559,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                     if (inBand && qdy < -dyNeed && Math.abs(qdy) > Math.abs(qdx) * 1.5f
                             && !home.seeking()) {
                         quickFired = true;
-                        if(home.touchingPlayer()){
-                            android.view.MotionEvent cancel=android.view.MotionEvent.obtain(ev);
-                            cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
-                            super.dispatchTouchEvent(cancel);cancel.recycle();
-                        }
+                        cancelChildPress(ev);
                         quickPanel.show(pageDownX <= band ? 1 : 2);
                         return true;
                     }
@@ -1757,10 +1583,11 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                     boolean inward = edgeSide == 1 ? dx > SWIPE_MIN : dx < -SWIPE_MIN;
                     if (inward && Math.abs(dx) > Math.abs(dy) * 1.5f) {
                         edgeFired = true;
+                        cancelChildPress(ev);
                         showPage(edgeSide == 1 ? PAGE_APPS : PAGE_SETTINGS);
                         return true;   // 吃掉这次手势，别再传给卡片
                     }
-                } else if (current < 0 && !pageFired && edgeSide == 0 && !downOnDock
+                } else if (current < 0 && !pageFired && edgeSide == 0
                         && !home.touchingPlayer()) {
                     /* 首页：左右滑 = 在两套主页布局之间切换（v1.7.0 双主页）。
                      * v1.0.2 第 6 项：设置里开启「锁定当前主页」后不再切换，
@@ -1785,20 +1612,18 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                         pageFired = true;
                         /* v1.9.16：三页循环——左滑下一页、右滑上一页，两端自动绕回。 */
                         int np = (home.pageIndex() + (dx < 0 ? 1 : -1) + 3) % 3;
-                        android.view.MotionEvent cancel = android.view.MotionEvent.obtain(ev);
-                        cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
-                        super.dispatchTouchEvent(cancel);
-                        cancel.recycle();
+                        cancelChildPress(ev);
                         home.setPage(np, true);
                         return true;
                     }
-                } else if (current >= 0 && !pageFired && edgeSide == 0 && !downOnDock) {
+                } else if (current >= 0 && !pageFired && edgeSide == 0) {
                     // 内页之间翻页：左滑下一页 / 右滑上一页
                     float dx2 = ev.getX() - pageDownX;
                     float dy2 = ev.getY() - pageDownY;
                     float need2 = gestureW > 0 ? gestureW * 0.12f : SWIPE_MIN;
                     if (Math.abs(dx2) > need2 && Math.abs(dx2) > Math.abs(dy2) * 1.6f) {
                         pageFired = true;
+                        cancelChildPress(ev);
                         int next = current + (dx2 < 0 ? 1 : -1);
                         if (next >= 0 && next < PAGE_COUNT) showPage(next);
                         return true;
@@ -1826,24 +1651,14 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     private Runnable toastHide;
 
     public void toast(String msg) {
-        showToast(msg, false);
-    }
-
-    /** v1.9.15：居中大字提示（上车问候等），解决"看不见、太小"的反馈。 */
-    public void toastBig(String msg) {
-        showToast(msg, true);
-    }
-
-    private void showToast(String msg, boolean big) {
         if (toast == null || msg == null) return;
         toast.setText(msg);
-        toast.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, big ? 30 : 17);
-        toast.setPadding(big ? 44 : 24, big ? 20 : 11, big ? 44 : 24, big ? 20 : 11);
+        toast.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 17);
+        toast.setPadding(24, 11, 24, 11);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) toast.getLayoutParams();
         if (lp != null) {
-            lp.gravity = big ? Gravity.CENTER
-                    : (Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
-            lp.bottomMargin = big ? 0 : 200;
+            lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;
+            lp.bottomMargin = 200;
             toast.setLayoutParams(lp);
         }
         toast.setVisibility(View.VISIBLE);
@@ -1860,6 +1675,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 }).start();
             }
         };
-        main.postDelayed(toastHide, big ? 2400 : 1500);
+        main.postDelayed(toastHide, 1500);
     }
 }

@@ -20,6 +20,7 @@ final class SpectrumView extends View {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF bar=new RectF();
     private final float[] heights=new float[SpectrumBands.COUNT];
+    private final float[] magnitudes=new float[SpectrumBands.COUNT];
     private final float[] frame=new float[SpectrumBands.COUNT];
     private final CoverRhythm rhythm=new CoverRhythm();
     private final Paint wave=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -41,7 +42,7 @@ final class SpectrumView extends View {
         column.setColor(0xfffffcf5);column.setStrokeWidth(4);column.setStrokeCap(Paint.Cap.ROUND);
     }
     void active(boolean enabled,int style){
-        if(mode!=style){mode=style;invalidate();}
+        if(mode!=style){mode=style;rhythm.reset();invalidate();}
         requested=enabled&&style!=CoverRhythm.OFF;
         sync();
     }
@@ -81,6 +82,7 @@ final class SpectrumView extends View {
             worker.removeCallbacks(previous);
             worker.post(new Runnable(){public void run(){previous.release();}});
             synchronized(heights){signal=false;}
+            rhythm.reset();
             invalidate();
         }
     }
@@ -121,7 +123,10 @@ final class SpectrumView extends View {
         private void publish(boolean valid){
             synchronized(heights){
                 if(current!=this||(!signal&&!valid))return;
-                if(valid)System.arraycopy(bands.levels,0,heights,0,heights.length);
+                if(valid){
+                    System.arraycopy(bands.levels,0,heights,0,heights.length);
+                    System.arraycopy(bands.magnitudes,0,magnitudes,0,magnitudes.length);
+                }
                 signal=valid;lastFrame=SystemClock.uptimeMillis();
             }
             postInvalidateOnAnimation();
@@ -142,8 +147,8 @@ final class SpectrumView extends View {
         if(current==null||mode==CoverRhythm.OFF)return;
         long time;
         synchronized(heights){
-            if(!signal||SystemClock.uptimeMillis()-lastFrame>520)return;
-            System.arraycopy(heights,0,frame,0,frame.length);
+            if(!signal||SystemClock.uptimeMillis()-lastFrame>520){rhythm.reset();return;}
+            System.arraycopy(mode==CoverRhythm.WAVE?magnitudes:heights,0,frame,0,frame.length);
             time=lastFrame;
         }
         if(mode==CoverRhythm.WAVE)drawWave(c,time);

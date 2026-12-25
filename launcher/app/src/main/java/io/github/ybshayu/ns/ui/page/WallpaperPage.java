@@ -258,11 +258,9 @@ public class WallpaperPage extends Page {
 
     /* ================= 重建 ================= */
 
-    public void rebuild() {
+    public void refreshMode() {
         if (prefs == null) return;
         Context c = getContext();
-
-        /* 模式 */
         modeRow.removeAllViews();
         int mode = prefs.getWallpaperMode();
         String[] labels = {"自动", "白天", "夜间"};
@@ -280,6 +278,11 @@ public class WallpaperPage extends Page {
             });
             modeRow.addView(t, Ui.lp(0, LayoutParams.MATCH_PARENT, 1f));
         }
+    }
+
+    public void rebuild() {
+        if (prefs == null) return;
+        refreshMode();
         boolean empty = prefs.getWallpaperList().isEmpty() && prefs.getDynamicWallpaperList().isEmpty();
         libraryHint.setText(empty ? "从车机或 U 盘导入图片、视频或实况照片" : "轻点设为白天壁纸，长按设为夜间壁纸");
         fillPresets(dayThumbs, false);

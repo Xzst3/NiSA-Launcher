@@ -82,7 +82,7 @@ public final class HomeScreen extends FrameLayout {
         indicators.setOnClickListener(new OnClickListener(){public void onClick(View v){controls();}});
         menu.bringToFront();
         OnLongClickListener menu=new OnLongClickListener(){
-            public boolean onLongClick(View v){options();return true;}
+            public boolean onLongClick(View v){if(isShown())options();return true;}
         };
         header.setOnLongClickListener(menu);drive.setOnLongClickListener(menu);
         header.setOnClickListener(new OnClickListener(){public void onClick(View v){
@@ -129,7 +129,10 @@ public final class HomeScreen extends FrameLayout {
     public android.graphics.drawable.Drawable windowGlass(){return new GlassSurface(glass);}
     int dockSlots(){return strip.slots();}
     void dockSlots(int n){strip.slots(n);}
-    public void controls(){if(!hasMenu())sheet.show(ControlSheet.CONNECTIONS);}
+    public void controls(){
+        if(page==2&&getVisibility()==VISIBLE)return;
+        if(!hasMenu())sheet.show(ControlSheet.CONNECTIONS);
+    }
     void applyAppearance(){sync();}
     // Migrate the current dashboard first, falling back to the other saved pages.
     private String legacyKey(String base){

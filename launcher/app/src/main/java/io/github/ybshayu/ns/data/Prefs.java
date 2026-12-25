@@ -8,7 +8,7 @@ import org.json.JSONObject;
 
 /**
  * 桌面持久化。所有"用户改过的东西"都落在这里：
- * 壁纸昼夜槽与模式、场景助手开关、方控映射、用户配色、常用应用。
+ * 壁纸昼夜槽与模式、方控映射、用户配色、常用应用。
  */
 public final class Prefs {
 
@@ -22,7 +22,6 @@ public final class Prefs {
     private static final String K_WP_LIST = "wallpaperList";
 
 
-    private static final String K_SCENES = "scenes";
     private static final String K_NAV_MODE = "navWallpaperMode";
 
     public static final int WP_AUTO = 0;
@@ -108,31 +107,6 @@ public final class Prefs {
 
     /* v2.5.7：方控映射（getKeyMaps / setKeyMaps / clampAction）随方控一起删除。
      * 旧 sp 里的 keymaps 键不再读取，留着也无害（不占运行时内存）。 */
-
-    /* ---------- 场景助手 ---------- */
-
-    /**
-     * 每行独立开关，默认：上车欢迎/夜间模式/蓝牙提示/超速提醒 开，
-     * 下班回家/停车暂停 关。
-     *
-     * <p>v2.1.0：下班回家默认关闭。实车反馈（2026-10-20）开机后高德被自动拉起，
-     * 用户必须按 Home 才回到桌面；这个场景原来默认开着并在工作日 17:00–20:00
-     * 的 ACC ON 直接 {@code openAmap()}。现在改成默认关，并且动作只提示、不自动开高德。
-     */
-    public boolean getScenario(int idx) {
-        /* 老用户迁移：v2.1.0 之前安装过的，把“下班回家”强制关一次，之后用户可自行再开。 */
-        if (idx == 1 && !sp.getBoolean("scnGoHomeOff", false)) {
-            sp.edit().putBoolean("scnGoHomeOff", true)
-                    .putBoolean(K_SCENES + 1, false).apply();
-        }
-        return sp.getBoolean(K_SCENES + idx, DEFAULT_SCENES[idx]);
-    }
-
-    public void setScenario(int idx, boolean on) {
-        sp.edit().putBoolean(K_SCENES + idx, on).apply();
-    }
-
-    private static final boolean[] DEFAULT_SCENES = {true, false, true, false, true, true};
 
     /* ---------- 常用应用 ---------- */
 

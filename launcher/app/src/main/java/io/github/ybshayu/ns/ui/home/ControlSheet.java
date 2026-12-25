@@ -80,10 +80,7 @@ final class ControlSheet extends FrameLayout {
         LinearLayout line=Ui.row(ctx);line.setGravity(Gravity.CENTER_VERTICAL);return line;
     }
     private void add(View v,int height){
-        // Keep the extra rhythm controls on-screen at the minimum 720 logical height.
-        boolean compact=mode==APPEARANCE&&home.pageIndex()==2;
-        if(compact)height=height==78?62:height==66?60:Math.min(height,52);
-        content.addView(v,Ui.lpm(-1,height,0,0,compact?7:9,0,0));
+        content.addView(v,Ui.lpm(-1,height,0,0,mode==APPEARANCE?7:9,0,0));
     }
     boolean open(){return getVisibility()==VISIBLE;}
     boolean close(){
@@ -126,7 +123,7 @@ final class ControlSheet extends FrameLayout {
                 if(key.startsWith("show."))home.refresh();else home.applyAppearance();
             }
         }});
-        add(line,56);
+        add(line,mode==APPEARANCE?52:56);
     }
     private void buildConnections(){
         LinearLayout pair=row();
@@ -201,7 +198,6 @@ final class ControlSheet extends FrameLayout {
         line.addView(b,Ui.lpm(0,-1,1,pos==0?0:10,0,0,0));
     }
     private void buildAppearance(){
-        final int page=home.pageIndex();
         LinearLayout themes=row();
         final View[] swatches=new View[2];
         for(int i=0;i<2;i++){
@@ -216,11 +212,11 @@ final class ControlSheet extends FrameLayout {
             }});
             themes.addView(sw,Ui.lpm(0,-1,1,i==0?0:12,0,0,0));
         }
-        tint(swatches,home.light());add(themes,78);
+        tint(swatches,home.light());add(themes,62);
         LinearLayout strength=line(StatusBar.CONTROLS,"磨砂强度");
         final Slider slider=new Slider(ctx);
         strength.addView(slider,252,60);
-        add(strength,66);
+        add(strength,60);
         LinearLayout bar=line(SCREEN,"导航栏图标");
         final TextView[] options=new TextView[2];
         for(int i=0;i<2;i++){
@@ -232,31 +228,28 @@ final class ControlSheet extends FrameLayout {
             }});
             bar.addView(btn,Ui.lpm(114,46,0,10,0,0,0));
         }
-        markChoice(options,home.dockSlots()-5);add(bar,58);
-        if(page==1)toggleRow(IconPaths.CAR,"油量与里程","metrics",store.getBoolean("metrics",true));
-        if(page==2){
-            LinearLayout rhythm=line("M4 9V15 M8 5V19 M12 8V16 M16 3V21 M20 8V16","封面律动");
-            final String[] names={"关闭","波形","音柱"};
-            final TextView[] choices=new TextView[names.length];
-            for(int i=0;i<names.length;i++){
-                final int style=i;
-                TextView btn=label(names[i],18,ink);
-                choices[i]=btn;btn.setGravity(Gravity.CENTER);
-                btn.setOnClickListener(new OnClickListener(){public void onClick(View v){
-                    home.setCoverRhythm(style);markChoice(choices,home.coverRhythm());
-                }});
-                rhythm.addView(btn,Ui.lpm(78,44,0,6,0,0,0));
-            }
-            markChoice(choices,home.coverRhythm());add(rhythm,52);
-            toggleRow(IconPaths.IMG,"壁纸动效","motion",store.getBoolean("motion",true));
-            toggleRow("M5 10L12 17L19 10 M3 4H21","自动收起底栏","autoHide",store.getBoolean("autoHide",true));
-            toggleRow(SCREEN,"时钟靠右","right",store.getBoolean("right",false));
+        markChoice(options,home.dockSlots()-5);add(bar,52);
+        LinearLayout rhythm=line("M4 9V15 M8 5V19 M12 8V16 M16 3V21 M20 8V16","封面律动");
+        final String[] names={"关闭","波形","音柱"};
+        final TextView[] choices=new TextView[names.length];
+        for(int i=0;i<names.length;i++){
+            final int style=i;
+            TextView btn=label(names[i],18,ink);
+            choices[i]=btn;btn.setGravity(Gravity.CENTER);
+            btn.setOnClickListener(new OnClickListener(){public void onClick(View v){
+                home.setCoverRhythm(style);markChoice(choices,home.coverRhythm());
+            }});
+            rhythm.addView(btn,Ui.lpm(78,44,0,6,0,0,0));
         }
+        markChoice(choices,home.coverRhythm());add(rhythm,52);
+        toggleRow(IconPaths.IMG,"壁纸动效","motion",store.getBoolean("motion",true));
+        toggleRow("M5 10L12 17L19 10 M3 4H21","自动收起底栏","autoHide",store.getBoolean("autoHide",true));
+        toggleRow(SCREEN,"时钟靠右","right",store.getBoolean("right",false));
         toggleRow(LOCK,"锁定主页","lock",prefs.getHomeLock());
         LinearLayout line=row();
         action(line,IconPaths.IMG,"壁纸",0,new OnClickListener(){public void onClick(View v){close();home.wallpaperMenu();}});
         action(line,IconPaths.GEAR,"设置",1,new OnClickListener(){public void onClick(View v){close();home.actions.onOpenSettings();}});
-        add(line,62);
+        add(line,52);
     }
     private void markChoice(TextView[] options,int selected){
         for(int i=0;i<options.length;i++){

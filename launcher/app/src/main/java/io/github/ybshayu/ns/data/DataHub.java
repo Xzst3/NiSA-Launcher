@@ -180,8 +180,7 @@ public final class DataHub {
          * music 这个对象永远是「蓝牙槽」，由 A2dpMusicReceiver / BtMusicClient 写，
          * 那些方法一行都没改。USB 和收音机各自是独立对象（usbSlot / radioSlot），
          * 由 arbitrate() 决定 hub.now 指向谁。
-         * 绝不让 USB/FM 写 music —— 会污染 ConnectivityProvider 的 lastMetaAt
-         * 和 ScenarioEngine 的 playing 判断。 */
+         * 绝不让 USB/FM 写 music —— 会污染 ConnectivityProvider 的 lastMetaAt。 */
         public int source = 4;          // SourceClient.SRC_BT_MUSIC（蓝牙槽的固定值）
         public int band = -1;           // FM: 1=AM1 2=AM2 3=FM1 4=FM2 5=FM3
         public double freq = -1;        // FM: 90.5
@@ -1904,9 +1903,6 @@ public final class DataHub {
             night = haveDiag ? (rawLights != 0) : (beam || rear || fog);
         }
         if (!have) return;
-        // v1.7.7：场景助手「夜间自动」关掉时，灯光不再驱动主题（只按时段切）。
-        // 放在这里而不是 UI 层：这是唯一一处灯光→主题的驱动点。
-        if (!prefs.getScenario(ScenarioEngine.SCN_NIGHT)) return;
         if (lightNightKnown && lightNight == night) return;
         lightNightKnown = true;
         lightNight = night;

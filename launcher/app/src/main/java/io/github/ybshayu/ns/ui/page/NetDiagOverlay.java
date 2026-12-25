@@ -74,7 +74,7 @@ public class NetDiagOverlay extends FrameLayout {
         listener = l;
 
         setBackgroundColor(0xF2080B12);
-        setPadding(30, 30, 30, 30 + Page.DOCK_SPACE);
+        setPadding(30, 30, 30, 30);
         setClickable(true);
 
         LinearLayout col = Ui.col(c);

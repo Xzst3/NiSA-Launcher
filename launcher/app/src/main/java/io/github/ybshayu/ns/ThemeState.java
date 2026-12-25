@@ -17,7 +17,7 @@ public final class ThemeState {
         void onThemeChanged(boolean night);
     }
 
-    private static boolean sNight = false;
+    private static volatile boolean sNight = false;
     private static final CopyOnWriteArrayList<Listener> LISTENERS =
             new CopyOnWriteArrayList<Listener>();
 
@@ -43,9 +43,10 @@ public final class ThemeState {
         setNight(!sNight);
     }
 
-    public static void setNight(final boolean night) {
+    /** Returns false when no listener notification is needed. */
+    public static boolean setNight(final boolean night) {
         synchronized (ThemeState.class) {
-            if (sNight == night) return;
+            if (sNight == night) return false;
             sNight = night;
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -54,10 +55,11 @@ public final class ThemeState {
             MAIN.post(new Runnable() {
                 @Override
                 public void run() {
-                    dispatch(night);
+                    if (night == sNight) dispatch(night);
                 }
             });
         }
+        return true;
     }
 
     private static void dispatch(boolean night) {

@@ -1,6 +1,7 @@
 package io.github.ybshayu.ns.ui.page;
 
 import android.content.Context;
+import io.github.ybshayu.ns.ui.home.StatusBar;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
@@ -38,9 +39,6 @@ public abstract class Page extends FrameLayout {
         android.view.ViewGroup overlayHost();
     }
 
-    /** 底部留给常驻 Dock 的空间（Dock 高 72 + 离底 16）。 */
-    public static final int DOCK_SPACE = 88;
-
     protected final LinearLayout body;
     private final TextView title;
     private final TextView chip;
@@ -48,17 +46,13 @@ public abstract class Page extends FrameLayout {
     public Page(Context c, String titleText, String subText) {
         super(c);
 
-        boolean expanded = this instanceof SettingsPage || this instanceof WallpaperPage || this instanceof AppsPage;
         GradientDrawable scrim = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                expanded ? new int[]{0xb00e1e35,0xf0091628} : new int[]{0x8C05070A, 0xD105070A});
+                new int[]{0xb00e1e35,0xf0091628});
         setBackground(scrim);
 
         LinearLayout wrap = Ui.col(c);
-        /* v2.4.4：内页头部（返回 + 标题 + 副标）整行去掉，内容直接贴到顶栏下面。
-         * 60 = 顶栏高度，再留 12 的呼吸位；原来 136 会空出 76 的空白。 */
-        if(expanded)wrap.setPadding(24,60,24,22);
-        else wrap.setPadding(30,72,30,20+DOCK_SPACE);
+        wrap.setPadding(24,StatusBar.HEIGHT,24,22);
         addView(wrap, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         /* 头部 */

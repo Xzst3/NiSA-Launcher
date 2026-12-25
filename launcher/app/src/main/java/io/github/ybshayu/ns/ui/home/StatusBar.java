@@ -15,6 +15,7 @@ import io.github.ybshayu.ns.ui.Ui;
 
 /** The two bars share indicators and one deliberate hit target for the control panel. */
 public final class StatusBar extends FrameLayout {
+    public static final int HEIGHT=CockpitLayout.STATUS_HEIGHT;
     public interface Listener {
         void onHome();
         void onApps();
@@ -111,7 +112,7 @@ public final class StatusBar extends FrameLayout {
         addView(mid,Ui.flGravity(-2,-1,Gravity.CENTER));
         indicators=new Indicators(c);
         indicators.setOnClickListener(new OnClickListener(){public void onClick(View v){if(listener!=null)listener.onControls();}});
-        addView(indicators,Ui.flpm(-2,56,Gravity.RIGHT|Gravity.CENTER_VERTICAL,0,0,12,0));
+        addView(indicators,Ui.flpm(-2,HEIGHT,Gravity.RIGHT|Gravity.CENTER_VERTICAL,0,0,12,0));
     }
     public void setListener(Listener l){listener=l;}
     void refresh(){indicators.refresh();}
@@ -119,8 +120,7 @@ public final class StatusBar extends FrameLayout {
     public void setActive(int current){
         if(active==current)return;
         active=current;
-        int[] pages={-1,0,1,3};
-        for(int i=0;i<4;i++)nav[i].setColor(current==pages[i]?0xff74baff:0xfff5f8ff);
+        for(int i=0;i<4;i++)nav[i].setColor(current==i-1?0xff74baff:0xfff5f8ff);
     }
     public void setNight(boolean on){
         if(night==on)return;
@@ -128,6 +128,7 @@ public final class StatusBar extends FrameLayout {
         sun.setColor(on?0xffb2d5ff:0xffffd88b);
     }
     public void pulseDayNight(){
+        sun.animate().cancel();
         sun.setScaleX(.85f);sun.setScaleY(.85f);sun.animate().scaleX(1).scaleY(1).setDuration(180).start();
     }
 }

@@ -2,6 +2,7 @@ package io.github.ybshayu.ns.ui.home;
 
 /** Logical dimensions, scaled uniformly by ScalingRoot. No 16:9 letterboxing. */
 public final class CockpitLayout {
+    public static final int STATUS_HEIGHT=57;
     public static final class Box {
         public int x, y, w, h;
         void set(int x, int y, int w, int h) {
@@ -13,22 +14,22 @@ public final class CockpitLayout {
     public final Box car=new Box(), audio=new Box(), weather=new Box(), dock=new Box();
     public int status;
     public void fit(int page, int w, int h) {
-        status=page==2 ? 0 : 57;
+        status=page==2 ? 0 : STATUS_HEIGHT;
         car.set(0,0,0,0); weather.set(0,0,0,0); audio.set(0,0,0,0);
         if (page==0) {
             int col=(w-52)/3;
-            int height=h-57-114;
-            car.set(14,57,col,height);
-            audio.set(26+col,57,w-52-2*col,height);
-            weather.set(w-14-col,57,col,height);
+            int height=h-status-114;
+            car.set(14,status,col,height);
+            audio.set(26+col,status,w-52-2*col,height);
+            weather.set(w-14-col,status,col,height);
             dock.set(14,h-101,w-28,88);
         } else if (page==1) {
             int side=Math.max(361, Math.min(520,Math.round(w*.282f)));
-            int height=h-70, upper=Math.round((height-12)*.525f);
-            dock.set(12,57,94,height);
-            car.set(118,57,w-144-side,height);
-            weather.set(w-14-side,57,side,upper);
-            audio.set(weather.x,69+upper,side,height-12-upper);
+            int height=h-status-13, upper=Math.round((height-12)*.525f);
+            dock.set(12,status,94,height);
+            car.set(118,status,w-144-side,height);
+            weather.set(w-14-side,status,side,upper);
+            audio.set(weather.x,status+12+upper,side,height-12-upper);
         } else {
             dock.set(17,h-109,w-34,94);
             audio.set(34,h-109,Math.min(540,Math.round(w*.316f)),94);

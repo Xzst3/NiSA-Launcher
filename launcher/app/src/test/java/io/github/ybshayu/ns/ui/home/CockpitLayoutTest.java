@@ -19,6 +19,7 @@ public final class CockpitLayoutTest {
             for (int page=0; page<3; page++) {
                 String label = screen+" page "+page;
                 l.fit(page,w,h);
+                check(l.status==(page==2?0:CockpitLayout.STATUS_HEIGHT),label+" top bar");
                 Box[] panels = page==2 ? new Box[]{l.dock} : new Box[]{l.dock,l.car,l.audio,l.weather};
                 for (int i=0; i<panels.length; i++) {
                     Box a=panels[i];
