@@ -645,6 +645,7 @@ public final class DataHub {
         /* 启动竞态兜底：车机上 ISource / USB / RADIO 常比桌面晚发布，
          * 启动那一下连不上不能就此永久降级。每 10 秒补一次，连上即停。 */
         long nowMs = SystemClock.elapsedRealtime();
+        if (!uiMuted) poweramp.checkProcess(nowMs);
         if (nowMs - lastReconnectMs >= RECONNECT_MS) {
             lastReconnectMs = nowMs;
             if (sourceClient == null) connectSource();
@@ -664,6 +665,8 @@ public final class DataHub {
                 usbSlot.durationMs = usbClient.durationMs();
                 usbSlot.realPosMs = usbClient.positionMs();
                 usbSlot.playing = usbClient.isPlaying();
+            } else if (usbClient.isConnected()) {
+                usbSlot.playing = false;
             } else if (usbSlot.title.length() > 0) {
                 usbSlot.title = "";
                 usbSlot.artist = "";
@@ -1174,7 +1177,10 @@ public final class DataHub {
     }
 
     public void musicPlayPause() {
-        if(powerampSelected()){poweramp.command(PowerampClient.TOGGLE,0);return;}
+        if(powerampSelected()){
+            poweramp.command(poweramp.slot.playing?PowerampClient.PAUSE:PowerampClient.PLAY,0);
+            return;
+        }
         if (curSource == SourceClient.SRC_RADIO) {
             if (radioClient == null) return;
             if (radioPlaying) {

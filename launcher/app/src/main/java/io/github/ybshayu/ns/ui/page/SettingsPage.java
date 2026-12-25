@@ -165,6 +165,7 @@ public class SettingsPage extends Page {
         c1.addView(panelTitle(c, "桌面设置"), Ui.lpm(-1,48,0,8,0,0,4));
         c1.addView(link(c, "屏幕模式", "日常桌面、全景座舱、极简封面", 3));
         c1.addView(link(c, "壁纸", "更换昼夜壁纸或从 U 盘导入", 2));
+        c1.addView(link(c, "封面壁纸", "为极简封面选择图片或从 U 盘导入", 4));
         c1.addView(weatherRow(c));
         c1.addView(lockRow(c));
         c1.addView(rowToggle(c, 0, "导航时压暗壁纸", "导航运行时降低背景亮度"));

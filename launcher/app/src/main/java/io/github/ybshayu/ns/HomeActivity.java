@@ -326,11 +326,10 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
             trafficReplay.handleIntent(getIntent());
         }
 
-        /* 验收辅助：adb shell am start --ei page 1 可直接进信息页（不影响正常启动）。 */
-        int forcePage = getIntent() != null ? getIntent().getIntExtra("page", -1) : -1;
-        if (forcePage >= 0 && forcePage <= 2) {
-            home.setPage(forcePage, false);
-            prefs.setHomePage(forcePage);
+        // Only the separate replay build may override the user's saved layout.
+        if (trafficReplay != null && b == null && getIntent() != null) {
+            int page = getIntent().getIntExtra("page", -1);
+            if (page >= 0 && page <= 2) home.setPage(page, false);
         }
 
         /* 验收辅助：--ei fakeSource 1(FM) / 2(USB) 注入假数据，让手机也能看到
@@ -461,6 +460,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         super.onResume();
         hideSystemBar();
         if (trafficReplay != null) trafficReplay.resume();
+        gestureStartedHere = false;
         wallpaperResumed = true;
         home.running(current < 0);
         updateWallpaperPlayback();
@@ -477,6 +477,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         super.onPause();
         if (stage != null) stage.clearTransfer();
         if (trafficReplay != null) trafficReplay.pause();
+        gestureStartedHere = false;
         wallpaperResumed = false;
         home.running(false);
         updateWallpaperPlayback();
@@ -763,6 +764,10 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
 
             public void onOpenPage(int which) {
                 switch (which) {
+                    case 4:
+                        showPage(-1);
+                        home.coverWallpaperMenu();
+                        break;
                     case 3:
                         showPage(-1);
                         home.modes();
@@ -1443,6 +1448,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     private int edgeSide;                      // 0 无 / 1 左边缘 / 2 右边缘
     private boolean edgeFired;
 
+    private boolean gestureStartedHere;
     private float pageDownX, pageDownY;
     /** v2.9.2：DOWN 时的绝对坐标。MOVE 里 ev.getRawX() 已经是当前点，不能拿来
      * 判"DOWN 落在哪"，必须存一份。应用条让路判定用它。 */
@@ -1468,6 +1474,11 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
 
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        int action = ev.getActionMasked();
+        // Some old input drivers do not preserve downTime across one swipe.
+        if (action == android.view.MotionEvent.ACTION_DOWN || action == android.view.MotionEvent.ACTION_CANCEL
+                || action == android.view.MotionEvent.ACTION_UP
+                || action == android.view.MotionEvent.ACTION_POINTER_DOWN) gestureStartedHere = false;
         if (stage != null && stage.transferring()) return super.dispatchTouchEvent(ev);
         if (home != null && (home.hasMenu() || home.draggingApps())) return super.dispatchTouchEvent(ev);
         if (current==PAGE_APPS && ((AppsPage)pages[current]).hasOverlay()) return super.dispatchTouchEvent(ev);
@@ -1481,6 +1492,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 edgeFired = false;
                 pageFired = false;
                 quickFired = false;
+                gestureStartedHere = wallpaperResumed;
                 pageDownX = ev.getX();
                 pageDownY = ev.getY();
                 rawDownX = ev.getRawX();
@@ -1522,6 +1534,8 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 }
                 break;
             case android.view.MotionEvent.ACTION_MOVE:
+                // Ignore the tail of a gesture that started in another window or before pause.
+                if (!wallpaperResumed || !gestureStartedHere) return super.dispatchTouchEvent(ev);
                 if (edgeFired || pageFired || quickFired) return true;
                 // The child that received DOWN owns horizontal movement, even outside its bounds.
                 // Keep vertical pulls available to the side panels and status bar.

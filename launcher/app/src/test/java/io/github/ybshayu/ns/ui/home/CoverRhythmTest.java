@@ -52,6 +52,19 @@ public final class CoverRhythmTest {
         Arrays.fill(levels,0);
         wave.prepare(levels,7178);
         check(range(wave)==0,"silence clears the previous frame");
+        // Feed identical small beats into the drawing path, including the quieter frames in between.
+        for(int group:new int[]{2,3,4,6,8}){
+            wave.reset();
+            int pulses=0,interval=2000/group;
+            for(int n=0;n<group;n++){
+                for(int ms=0;ms<interval;ms+=40){
+                    levels[0]=ms==0?.83f:.04f;
+                    wave.prepare(levels,n*interval+ms);
+                    if(ms==0&&range(wave)>7)pulses++;
+                }
+            }
+            check(pulses==(group%3==0?3:2),"visible peaks in a cycle of "+group+" were "+pulses);
+        }
         Arrays.fill(levels,1f);
         for(int i=0;i<CoverRhythm.BARS_COUNT;i++){
             float u=(float)i/(CoverRhythm.BARS_COUNT-1);

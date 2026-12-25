@@ -39,16 +39,17 @@ public final class StatusBar extends FrameLayout {
             setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
             setPadding(8,0,12,0);setContentDescription("控制中心");
             setBackground(HomeMenu.feedback(0,0x33ffffff,18));
-            gps=item(c,GPS,23);bt=item(c,IconPaths.BT,27);wifi=item(c,IconPaths.WIFI,31);
-            // The drawn arcs and dot span y=8..19.3 in a 24-unit viewport.
-            wifi.setTranslationY(-2f);
+            // Even-sized viewports share the same center line as the separator.
+            gps=item(c,GPS,24);bt=item(c,IconPaths.BT,30);wifi=item(c,IconPaths.WIFI,34);
+            // Center the painted Wi-Fi arcs and dot (y=7..20.3) in the 24-unit viewport.
+            wifi.setTranslationY(-2.35f);
             divider=new View(c);divider.setBackgroundColor(0x55ffffff);
-            addView(divider,Ui.lpm(1,21,0,11,0,11,0));
-            item(c,CONTROLS,28);refresh();
+            addView(divider,Ui.lpm(1,20,0,10,0,10,0));
+            item(c,CONTROLS,30);refresh();
         }
         private IconView item(Context c,String path,int size){
             IconView v=Ui.icon(c,path,size,0xffffffff);
-            addView(v,Ui.lpm(size,size,0,(40-size)/2,0,(40-size)/2,0));
+            addView(v,Ui.lpm(size,size,0,(44-size)/2,0,(44-size)/2,0));
             return v;
         }
         private void icon(IconView v,String key,boolean on){

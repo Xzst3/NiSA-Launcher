@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
 import android.view.View;
+import io.github.ybshayu.ns.data.DataHub;
 
 /** Read only FFT magnitudes from Android's output mix. No microphone or audio files. */
 final class SpectrumView extends View {
@@ -26,7 +27,12 @@ final class SpectrumView extends View {
     private final Paint wave=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path curve=new Path();
     private final Paint column=new Paint(Paint.ANTI_ALIAS_FLAG);
-    private int mode=CoverRhythm.CARD;
+    private final RhythmHold hold=new RhythmHold();
+    private final Runnable fade=new Runnable(){public void run(){invalidate();}};
+    private String lastTitle="";
+    private DataHub.Music lastSource;
+    private long switchUntil;
+    private volatile int mode=CoverRhythm.CARD;
     private boolean requested,attached,signal;
     private long lastFrame;
     private Handler worker;
@@ -41,10 +47,21 @@ final class SpectrumView extends View {
                 null,Shader.TileMode.CLAMP));
         column.setColor(0xfffffcf5);column.setStrokeWidth(4);column.setStrokeCap(Paint.Cap.ROUND);
     }
-    void active(boolean enabled,int style){
-        if(mode!=style){mode=style;rhythm.reset();invalidate();}
-        requested=enabled&&style!=CoverRhythm.OFF;
+    void active(boolean visible,int style,DataHub.Music source){
+        if(mode!=style||!visible){
+            mode=style;clearTail();invalidate();
+        }else if(lastSource!=null&&(lastSource!=source||!lastTitle.equals(source.title==null?"":source.title))){
+            // Even a gapless track change briefly settles before the next downbeat.
+            switchUntil=SystemClock.uptimeMillis()+260;
+            invalidate();
+        }
+        lastSource=source;lastTitle=source.title==null?"":source.title;
+        requested=visible&&source.playing&&style!=CoverRhythm.OFF;
         sync();
+    }
+    private void clearTail(){
+        removeCallbacks(fade);
+        hold.reset();rhythm.reset();switchUntil=0;
     }
     @Override protected void onAttachedToWindow(){
         super.onAttachedToWindow();attached=true;sync();
@@ -56,7 +73,7 @@ final class SpectrumView extends View {
         super.onWindowVisibilityChanged(visibility);sync();
     }
     @Override protected void onDetachedFromWindow(){
-        attached=false;sync();
+        attached=false;sync();clearTail();
         if(worker!=null){
             final Handler old=worker;
             // Queue quit behind release on the same looper, including on API 16.
@@ -82,7 +99,6 @@ final class SpectrumView extends View {
             worker.removeCallbacks(previous);
             worker.post(new Runnable(){public void run(){previous.release();}});
             synchronized(heights){signal=false;}
-            rhythm.reset();
             invalidate();
         }
     }
@@ -115,8 +131,8 @@ final class SpectrumView extends View {
                 boolean valid=bands.update(fft);
                 publish(valid);
                 quiet=valid?0:quiet+1;
-                // ~15 Hz while active. Probe a silent hardware path just four times per second.
-                if(current==this)queue.postDelayed(this,quiet>12?250:66);
+                // Sample the short subdivisions on the wave only. Back off on silence.
+                if(current==this)queue.postDelayed(this,quiet>12?250:mode==CoverRhythm.WAVE?40:66);
             }catch(RuntimeException error){unavailable();}
             catch(LinkageError error){unavailable();}
         }
@@ -144,20 +160,43 @@ final class SpectrumView extends View {
     }
 
     @Override protected void onDraw(Canvas c){
-        if(current==null||mode==CoverRhythm.OFF)return;
-        long time;
+        if(mode==CoverRhythm.OFF)return;
+        long now=SystemClock.uptimeMillis(),time;
+        boolean live;
         synchronized(heights){
-            if(!signal||SystemClock.uptimeMillis()-lastFrame>520){rhythm.reset();return;}
-            System.arraycopy(mode==CoverRhythm.WAVE?magnitudes:heights,0,frame,0,frame.length);
             time=lastFrame;
+            live=current!=null&&signal&&now-time<=520&&now>=switchUntil;
+            if(live)System.arraycopy(mode==CoverRhythm.WAVE?magnitudes:heights,0,frame,0,frame.length);
         }
-        if(mode==CoverRhythm.WAVE)drawWave(c,time);
-        else if(mode==CoverRhythm.BARS)drawBars(c);
-        else drawCard(c);
+        float scale=1,alpha=1;
+        if(live){
+            if(hold.waiting())removeCallbacks(fade);
+            if(switchUntil!=0)rhythm.reset();
+            switchUntil=0;
+            hold.live();
+            if(mode==CoverRhythm.WAVE)rhythm.prepare(frame,time);
+        }else{
+            boolean first=!hold.waiting();
+            int elapsed=hold.elapsed(now);
+            if(elapsed>=RhythmHold.TOTAL_MS)return;
+            scale=RhythmHold.scale(elapsed);
+            alpha=RhythmHold.alpha(elapsed);
+            int delay=RhythmHold.HOLD_MS-elapsed;
+            if(scale>0||delay<=0)postInvalidateDelayed(33);
+            // No redraw loop during the static part of the five-second pause.
+            if(first)postDelayed(fade,delay);
+        }
+        if(mode==CoverRhythm.WAVE)drawWave(c,scale,alpha);
+        else if(mode==CoverRhythm.BARS)drawBars(c,scale,alpha);
+        else drawCard(c,scale,alpha);
     }
 
-    private void drawWave(Canvas c,long time){
-        rhythm.prepare(frame,time);
+    private void drawWave(Canvas c,float scale,float alpha){
+        if(scale==0){
+            wave.setStrokeWidth(2.4f);wave.setAlpha(Math.round(232*alpha));
+            c.drawLine(0,getHeight()*.5f,getWidth(),getHeight()*.5f,wave);
+            return;
+        }
         float center=getHeight()*.5f;
         for(int n=0;n<CoverRhythm.LAYERS;n++){
             boolean outer=n==0||n==CoverRhythm.LAYERS-1;
@@ -165,31 +204,43 @@ final class SpectrumView extends View {
             wave.setAlpha(n==0?245:outer?204:26+3*Math.abs(7-2*n));
             curve.rewind();curve.moveTo(0,center);
             for(int i=1;i<=CoverRhythm.STEPS;i++){
-                curve.lineTo((float)getWidth()*i/CoverRhythm.STEPS,center+rhythm.offset(n,i));
+                curve.lineTo((float)getWidth()*i/CoverRhythm.STEPS,center+scale*rhythm.offset(n,i));
             }
             c.drawPath(curve,wave);
         }
     }
 
-    private void drawBars(Canvas c){
+    private void drawBars(Canvas c,float scale,float alpha){
         float center=getHeight()*.5f;
+        column.setStrokeWidth(2.6f+1.4f*scale);
         for(int i=0;i<CoverRhythm.BARS_COUNT;i++){
             float u=(float)i/(CoverRhythm.BARS_COUNT-1);
-            float x=4+(getWidth()-8)*u,h=CoverRhythm.barHeight(frame,u);
-            column.setAlpha(156+Math.round(99*u));
-            c.drawLine(x,center-h,x,center+h,column);
+            float x=4+(getWidth()-8)*u;
+            column.setAlpha(Math.round((156+99*u)*alpha));
+            if(scale>0){
+                float h=CoverRhythm.barHeight(frame,u)*scale;
+                c.drawLine(x,center-h,x,center+h,column);
+            }else c.drawLine(x-1.75f,center,x+1.75f,center,column);
         }
     }
 
-    private void drawCard(Canvas c){
+    private void drawCard(Canvas c,float scale,float alpha){
         RectF track=player.progressTrack();
         if(track.isEmpty())return;
         float max=player.spectrumHeight();
         if(max<6)return;
         float step=track.width()/frame.length,half=step*.30f,bottom=track.top-6;
+        if(scale==0){
+            column.setStrokeWidth(2.6f);column.setAlpha(Math.round(190*alpha));
+            for(int i=0;i<frame.length;i++){
+                float x=track.left+(i+.5f)*step;
+                c.drawLine(x-step*.17f,bottom,x+step*.17f,bottom,column);
+            }
+            return;
+        }
         paint.setColor(art.ink);paint.setAlpha(165);
         for(int i=0;i<frame.length;i++){
-            float h=frame[i]*max;
+            float h=frame[i]*max*scale;
             if(h<1)continue;
             // Keep FFT bins in ascending order and display the bass on the right.
             float x=track.right-(i+.5f)*step;

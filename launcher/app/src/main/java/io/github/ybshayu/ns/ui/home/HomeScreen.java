@@ -82,7 +82,7 @@ public final class HomeScreen extends FrameLayout {
         indicators.setOnClickListener(new OnClickListener(){public void onClick(View v){controls();}});
         menu.bringToFront();
         OnLongClickListener menu=new OnLongClickListener(){
-            public boolean onLongClick(View v){if(isShown())options();return true;}
+            public boolean onLongClick(View v){if(page!=2&&isShown())options();return true;}
         };
         header.setOnLongClickListener(menu);drive.setOnLongClickListener(menu);
         header.setOnClickListener(new OnClickListener(){public void onClick(View v){
@@ -218,6 +218,7 @@ public final class HomeScreen extends FrameLayout {
             if(source.startsWith("/") ? !new File(source).isFile() : BuiltinWallpaper.find(source)==null)
                 source=BuiltinWallpaper.LOL.file;
         }
+        header.setContentDescription(cover?"显示或收起底栏":"桌面显示选项");
         indicators.setVisibility(cover?GONE:VISIBLE);
         glass.strength(frost());
         glass.set(page,day,bar,source,cover?null:custom,cover?null:wallpaper,cover?0:revision);
@@ -235,8 +236,8 @@ public final class HomeScreen extends FrameLayout {
         updateSpectrum();
     }
     private void updateSpectrum(){
-        spectrum.active(running&&page>=0&&getVisibility()==VISIBLE&&hub.now.playing,
-                page==2?coverRhythm:CoverRhythm.CARD);
+        spectrum.active(running&&page>=0&&getVisibility()==VISIBLE,
+                page==2?coverRhythm:CoverRhythm.CARD,hub.now);
     }
     public void refresh(){
         updateSpectrum();
@@ -329,6 +330,9 @@ public final class HomeScreen extends FrameLayout {
     }
     void wallpaperMenu(){
         if(page!=2){actions.onOpenWallpaper();return;}
+        coverWallpaperMenu();
+    }
+    public void coverWallpaperMenu(){
         final ArrayList<String> images=prefs.getWallpaperList();
         final BuiltinWallpaper[] choices=BuiltinWallpaper.values();
         ArrayList<String> labels=new ArrayList<String>();
