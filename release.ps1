@@ -66,7 +66,8 @@ $today = (Get-Date).ToString('yyyy-MM-dd')
 Write-Host ""
 Write-Host "==== Release v$Version ===="
 Write-Host "  version: $oldVer ($oldCode) -> $Version ($newCode)"
-Write-Host "  title  : $Title"
+Write-Host "  title  : $tag"
+Write-Host "  summary: $Title"
 Write-Host "  branch : $branch"
 Write-Host ""
 
@@ -121,7 +122,7 @@ if ($proxy) {
 }
 $notesFile = Join-Path $env:TEMP "nisa-release-$Version.md"
 [IO.File]::WriteAllText($notesFile, $Notes, $utf8)
-& gh release create $tag $apk --title "v$Version - $Title" --notes-file $notesFile
+& gh release create $tag $apk --title $tag --notes-file $notesFile
 
 Write-Host ""
 Write-Host "DONE: v$Version"
