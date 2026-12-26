@@ -65,6 +65,10 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     private WallpaperView wallpaper;
     private DynamicWallpaperView dynamicWallpaper;
     private boolean wallpaperResumed;
+    private boolean leftForApp;
+    private boolean screenBlank;
+    private float savedBrightness;
+    private int savedSystemUi;
     private HomeScreen home;
     private TrafficReplay trafficReplay;
     private StatusBar statusBar;
@@ -288,20 +292,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
             }
         }
 
-        /* P3-16：调试用 —— `--ei arrangeMode 1` 直接进应用页的编辑（排序）模式。
-         * 这台手机 `input tap` 被系统吞掉，点不进右下角那个「编辑」，只能这样截图核对。 */
-        if (getIntent() != null && getIntent().getIntExtra("arrangeMode", 0) != 0) {
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                    new Runnable() {
-                        public void run() {
-                            showPage(PAGE_APPS);
-                            if (pages[PAGE_APPS] instanceof AppsPage) {
-                                ((AppsPage) pages[PAGE_APPS]).setArrangeMode(true);
-                            }
-                        }
-                    }, 900);
-        }
-
         /* 应用仓库：PackageManager 动态查询 + 安装/卸载广播同步 */
         appRepo = new AppRepo(this);
         appRepo.start();
@@ -430,6 +420,13 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (intent == null) return;
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
+            setScreenBlank(false);
+            home.dismissMenu();
+            openDesktop();
+            return;
+        }
         if (trafficReplay == null) return;
         setIntent(intent);
         int page = intent.getIntExtra("page", -1);
@@ -453,6 +450,43 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if(focused)hideSystemBar();
+        else setScreenBlank(false);
+    }
+
+    // This is a window-local blackout. Never write system brightness or suspend the device.
+    private void setScreenBlank(boolean blank) {
+        if (screenBlank == blank || (blank && (!wallpaperResumed || !hasWindowFocus()))) return;
+        screenBlank = blank;
+        gestureStartedHere = false;
+        Window window = getWindow();
+        WindowManager.LayoutParams attrs = window.getAttributes();
+        View decor = window.getDecorView();
+        if (blank) {
+            savedBrightness = attrs.screenBrightness;
+            savedSystemUi = decor.getSystemUiVisibility();
+            scalingRoot.setBackgroundColor(0xff000000);
+            stage.setVisibility(View.INVISIBLE);
+            if (android.os.Build.VERSION.SDK_INT >= 19) {
+                decor.setSystemUiVisibility(savedSystemUi | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }
+        } else {
+            decor.setSystemUiVisibility(savedSystemUi);
+            stage.setVisibility(View.VISIBLE);
+            scalingRoot.setBackground(null);
+        }
+        attrs.screenBrightness = blank ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF : savedBrightness;
+        window.setAttributes(attrs);
+        home.running(!blank && wallpaperResumed && current < 0);
+        updateWallpaperPlayback();
+        if (!blank && wallpaperResumed) refresh();
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // Includes user-initiated task switches outside our own launch buttons.
+        leftForApp = true;
     }
 
     @Override
@@ -461,6 +495,12 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         hideSystemBar();
         if (trafficReplay != null) trafficReplay.resume();
         gestureStartedHere = false;
+        // Close the full-screen player before the first resumed frame. A focus change
+        // or ordinary pause alone (e.g. a system dialog) must not dismiss it.
+        if (leftForApp) {
+            leftForApp = false;
+            home.closePlayer();
+        }
         wallpaperResumed = true;
         home.running(current < 0);
         updateWallpaperPlayback();
@@ -479,6 +519,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         if (trafficReplay != null) trafficReplay.pause();
         gestureStartedHere = false;
         wallpaperResumed = false;
+        setScreenBlank(false);
         home.running(false);
         updateWallpaperPlayback();
         io.github.ybshayu.ns.data.Heading.stop();
@@ -557,8 +598,12 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 toast(locked ? "主页已锁定" : "主页已解锁");
             }
 
+            public void onBlankScreen() {
+                setScreenBlank(true);
+            }
+
             public void onOpenHome() {
-                showPage(-1);       // 顶栏首页图标 = 回桌面
+                openDesktop();
             }
 
             public void onSwitchHomeLayout() {
@@ -807,6 +852,12 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         if (toast != null) toast.bringToFront();
     }
 
+    private void openDesktop() {
+        leftForApp = false;
+        home.closePlayer();
+        showPage(-1);
+    }
+
     private void showPage(int index) {
         if (home != null && index >= 0) home.dismissMenu();
         current = index;
@@ -816,15 +867,13 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
             pages[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
         }
         home.setVisibility(index < 0 ? View.VISIBLE : View.GONE);
-        home.running(index < 0 && wallpaperResumed);
+        home.running(index < 0 && wallpaperResumed && !screenBlank);
         updateWallpaperPlayback();
         /* v2.2.0：顶栏页面高亮 + 极简页浅底适配。 */
         updateTopbarTheme();
-        // 离开应用页时收起卸载浮层，防误长按跨页残留
+        // 离开应用页时结束拖动、收起菜单并清除搜索。
         if (index != PAGE_APPS && pages[PAGE_APPS] instanceof AppsPage) {
-            ((AppsPage) pages[PAGE_APPS]).dismissUninstallOverlay();
-            /* P3-16：编辑态与「已隐藏」浮层同样要收，否则切回来还停在编辑模式。 */
-            ((AppsPage) pages[PAGE_APPS]).exitArrange();
+            ((AppsPage) pages[PAGE_APPS]).dismissOverlays();
         }
         // 壁纸页的删除确认 / 文件选择器同理
         if (index != PAGE_WALLPAPER && pages[PAGE_WALLPAPER] instanceof WallpaperPage) {
@@ -1015,7 +1064,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
      * 会把主线程占满。这里 80ms 内只保留一次，且用 postDelayed 让同一批广播先到齐。
      */
     private void requestRefresh() {
-        if (refreshPending) return;
+        if (screenBlank || refreshPending) return;
         refreshPending = true;
         main.postDelayed(refreshTask, 80);
     }
@@ -1087,7 +1136,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     }
 
     private void refresh() {
-        if (home == null) return;
+        if (screenBlank || home == null) return;
         long t0 = SystemClock.elapsedRealtime();
         home.refresh();
         applyNavDim();
@@ -1289,7 +1338,8 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     }
 
     private void updateWallpaperPlayback() {
-        if (dynamicWallpaper != null) dynamicWallpaper.setPlaybackAllowed(wallpaperResumed && current < 0 && home != null && home.pageIndex() != 2);
+        if (dynamicWallpaper != null) dynamicWallpaper.setPlaybackAllowed(!screenBlank && wallpaperResumed
+                && current < 0 && home != null && home.pageIndex() != 2);
     }
 
     private static Bitmap decode(String path) {
@@ -1377,7 +1427,10 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
             showPage(PAGE_SETTINGS);
             return;
         }
-        if (!AppRepo.launch(this, pkg)) {
+        if (AppRepo.launch(this, pkg)) {
+            // Some head units omit onUserLeaveHint for explicit app launches.
+            leftForApp = true;
+        } else {
             toast("打开 " + label + " 失败");
         }
     }
@@ -1403,11 +1456,17 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent ev) {
+        if (screenBlank && (ev.getKeyCode() == KeyEvent.KEYCODE_BACK || ev.getKeyCode() == KeyEvent.KEYCODE_MENU
+                || ev.getKeyCode() == KeyEvent.KEYCODE_ENTER || ev.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER)) {
+            if (ev.getAction() == KeyEvent.ACTION_UP) setScreenBlank(false);
+            return true;
+        }
         if (ev.getAction() == KeyEvent.ACTION_DOWN) {
             switch (ev.getKeyCode()) {
                 case KeyEvent.KEYCODE_BACK:
                     if (current < 0 && stage != null && stage.clearTransfer()) return true;
                     if (home != null && home.dismissMenu()) return true;
+                    if (current < 0 && home != null && home.closePlayer()) return true;
                     if (quickPanel!=null && quickPanel.isShowing()){quickPanel.dismiss();return true;}
                     if (current==PAGE_APPS && ((AppsPage)pages[current]).closeTop()) return true;
                     if (current==PAGE_SETTINGS && ((SettingsPage)pages[current]).closeTop()) return true;
@@ -1475,12 +1534,18 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
         int action = ev.getActionMasked();
+        if (screenBlank) {
+            // Eat the entire first touch, including any swipe, before restoring the launcher.
+            if (action == android.view.MotionEvent.ACTION_UP) setScreenBlank(false);
+            return true;
+        }
         // Some old input drivers do not preserve downTime across one swipe.
         if (action == android.view.MotionEvent.ACTION_DOWN || action == android.view.MotionEvent.ACTION_CANCEL
                 || action == android.view.MotionEvent.ACTION_UP
                 || action == android.view.MotionEvent.ACTION_POINTER_DOWN) gestureStartedHere = false;
         if (stage != null && stage.transferring()) return super.dispatchTouchEvent(ev);
         if (home != null && (home.hasMenu() || home.draggingApps())) return super.dispatchTouchEvent(ev);
+        if (current < 0 && home != null && home.ownsPlayerGesture()) return super.dispatchTouchEvent(ev);
         if (current==PAGE_APPS && ((AppsPage)pages[current]).hasOverlay()) return super.dispatchTouchEvent(ev);
         if (current==PAGE_SETTINGS && ((SettingsPage)pages[current]).hasOverlay()) return super.dispatchTouchEvent(ev);
         if (current==PAGE_WALLPAPER && ((WallpaperPage)pages[current]).hasOverlay()) return super.dispatchTouchEvent(ev);

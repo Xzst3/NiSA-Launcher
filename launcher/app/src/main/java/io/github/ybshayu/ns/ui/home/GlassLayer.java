@@ -15,7 +15,12 @@ final class GlassLayer extends View {
     private final GlassSurface car=new GlassSurface(this), audio=new GlassSurface(this),
             weather=new GlassSurface(this), dock=new GlassSurface(this);
     final GlassSurface controls=new GlassSurface(this,true);
-    Shader frost(){return frost;}
+    private Shader playerBackground;
+    void playerBackground(Shader shader){
+        if(playerBackground==shader)return;
+        playerBackground=shader;invalidate();
+    }
+    Shader frost(){return playerBackground!=null?playerBackground:frost;}
     boolean light(){return light;}
     private Bitmap image, custom;
     private final CoverPhoto cover;
@@ -47,19 +52,27 @@ final class GlassLayer extends View {
     private String name, loaded;
     private int page;
     private volatile int generation;
-    private boolean light, bar;
+    private boolean light;
+    private float dockAmount=1;
+    private Shader coverShade;
+    void dockAmount(float amount){
+        if(dockAmount!=amount){dockAmount=amount;invalidate();}
+    }
     private View underlay;
     private int revision;
     private String cacheKey;
 
     GlassLayer(Context c, CockpitLayout layout, CoverPhoto cover) { super(c); this.layout=layout;this.cover=cover; }
 
-    void set(int page, boolean light, boolean bar, String name, Bitmap custom, View underlay, int revision){
-        this.page=page;this.light=light;this.bar=bar;this.name=name;
+    void set(int page, boolean light, String name, Bitmap custom, View underlay, int revision){
+        this.page=page;this.light=light;this.name=name;
         this.custom=custom;this.underlay=underlay;this.revision=revision;
         prepare();invalidate();
     }
-    protected void onSizeChanged(int w,int h,int oldW,int oldH){prepare();}
+    protected void onSizeChanged(int w,int h,int oldW,int oldH){
+        coverShade=new LinearGradient(0,0,0,Math.max(1,h),0x0007162d,0x4d020914,Shader.TileMode.CLAMP);
+        prepare();
+    }
     protected void onDetachedFromWindow(){generation++;removeCallbacks(updateFrost);cacheKey=null;super.onDetachedFromWindow();}
     protected void onAttachedToWindow(){super.onAttachedToWindow();prepare();}
     private void prepare(){
@@ -121,7 +134,7 @@ final class GlassLayer extends View {
         }});
     }
     // Three separable box passes. No RenderEffect, GPU readback or per-frame blur.
-    private static void blur(Bitmap b,int radius){
+    static void blur(Bitmap b,int radius){
         int w=b.getWidth(),h=b.getHeight();
         int[] a=new int[w*h],tmp=new int[w*h];
         b.getPixels(a,0,w,0,0,w,h);
@@ -143,23 +156,26 @@ final class GlassLayer extends View {
         }
     }
     protected void onDraw(Canvas c){
+        if(playerBackground!=null)return;
         int w=getWidth(),h=getHeight();
         p.setShader(null);p.setColor(Color.WHITE);
         if(page==2&&image==null)c.drawColor(0xff172945);
         if(page==2){
-            p.setShader(new LinearGradient(0,0,0,h,0x0007162d,0x4d020914,Shader.TileMode.CLAMP));
+            p.setShader(coverShade);
             c.drawRect(0,0,w,h,p);
         }else{
             p.setShader(new LinearGradient(0,0,0,125,0x75051023,0x00051023,Shader.TileMode.CLAMP));
             c.drawRect(0,0,w,125,p);
             panel(c,car,layout.car,25);panel(c,audio,layout.audio,25);panel(c,weather,layout.weather,25);
         }
-        if(page!=2||bar)panel(c,dock,layout.dock,page==1?25:21);
-        if(page==2&&bar){
-            p.setShader(null);p.setColor(light?0x440f2541:0x60ffffff);p.setStrokeWidth(1);
-            float x=layout.audio.right()+10;
-            c.drawLine(x,layout.dock.y+22,x,layout.dock.bottom()-22,p);
-        }
+        if(page==2){
+            if(dockAmount<=0)return;
+            c.save();
+            c.translate(0,(1-dockAmount)*(h-layout.dock.y));
+            panel(c,dock,layout.dock,21);
+            CockpitArt.dockDivider(c,p,layout.audio.right()+10,layout.dock.y+layout.dock.h*.5f,false,light);
+            c.restore();
+        }else panel(c,dock,layout.dock,page==1?25:21);
         p.setShader(null);
     }
     int tint(int color){
@@ -169,7 +185,7 @@ final class GlassLayer extends View {
     private void panel(Canvas c,GlassSurface surface,CockpitLayout.Box b,float radius){
         int a=light?0xc9ffffff:0x6132578b;
         int z=light?0xbce1ebfb:0xba061428;
-        if(frost==null){a|=0xff000000;z|=0xff000000;}
+        if(frost()==null){a|=0xff000000;z|=0xff000000;}
         else {a=tint(a);z=tint(z);}
         surface.panel(c,b,radius,a,z);
     }

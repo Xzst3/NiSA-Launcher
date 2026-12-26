@@ -27,6 +27,20 @@ final class SpectrumView extends View {
     private final Path curve=new Path();
     private final Paint column=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RhythmHold hold=new RhythmHold();
+    private ListeningLayout listening;
+    private int playerStyle;
+    private PlayerEffects effects;
+    boolean hasWave(){
+        synchronized(heights){
+            return mode!=CoverRhythm.OFF&&current!=null&&signal&&SystemClock.uptimeMillis()-lastFrame<=520;
+        }
+    }
+    void listening(ListeningLayout box,int style){
+        if(listening==box&&playerStyle==style)return;
+        listening=box;playerStyle=style;
+        if(box!=null&&style!=ListeningLayout.SIMPLE&&effects==null)effects=new PlayerEffects();
+        invalidate();
+    }
     private final Runnable fade=new Runnable(){public void run(){invalidate();}};
     private String lastTitle="";
     private DataHub.Music lastSource;
@@ -181,7 +195,19 @@ final class SpectrumView extends View {
             // No redraw loop during the static part of the five-second pause.
             if(first)postDelayed(fade,delay);
         }
-        if(mode==CoverRhythm.WAVE)drawWave(c,scale,alpha);
+        if(listening!=null&&effects!=null){
+            effects.draw(c,listening,playerStyle,frame,time,scale);
+            c.save();
+            c.translate(listening.x,listening.wave);
+            if(mode==CoverRhythm.WAVE){
+                effects.drawWave(c,listening,rhythm,scale,alpha);
+            }else{
+                c.scale(listening.w/CoverRhythm.WIDTH,1.6f*listening.size);
+                c.translate(0,-CoverRhythm.HEIGHT*.5f);
+                drawBars(c,scale,alpha);
+            }
+            c.restore();
+        }else if(mode==CoverRhythm.WAVE)drawWave(c,scale,alpha);
         else if(mode==CoverRhythm.BARS)drawBars(c,scale,alpha);
         else drawCard(c,scale,alpha);
     }
@@ -189,28 +215,28 @@ final class SpectrumView extends View {
     private void drawWave(Canvas c,float scale,float alpha){
         if(scale==0){
             wave.setStrokeWidth(2.4f);wave.setAlpha(Math.round(232*alpha));
-            c.drawLine(0,getHeight()*.5f,getWidth(),getHeight()*.5f,wave);
+            c.drawLine(0,CoverRhythm.HEIGHT*.5f,CoverRhythm.WIDTH,CoverRhythm.HEIGHT*.5f,wave);
             return;
         }
-        float center=getHeight()*.5f;
+        float center=CoverRhythm.HEIGHT*.5f;
         for(int n=0;n<CoverRhythm.LAYERS;n++){
             boolean outer=n==0||n==CoverRhythm.LAYERS-1;
             wave.setStrokeWidth(outer?2.2f:1f);
             wave.setAlpha(n==0?245:outer?204:26+3*Math.abs(7-2*n));
             curve.rewind();curve.moveTo(0,center);
             for(int i=1;i<=CoverRhythm.STEPS;i++){
-                curve.lineTo((float)getWidth()*i/CoverRhythm.STEPS,center+scale*rhythm.offset(n,i));
+                curve.lineTo((float)CoverRhythm.WIDTH*i/CoverRhythm.STEPS,center+scale*rhythm.offset(n,i));
             }
             c.drawPath(curve,wave);
         }
     }
 
     private void drawBars(Canvas c,float scale,float alpha){
-        float center=getHeight()*.5f;
+        float center=CoverRhythm.HEIGHT*.5f;
         column.setStrokeWidth(2.6f+1.4f*scale);
         for(int i=0;i<CoverRhythm.BARS_COUNT;i++){
             float u=(float)i/(CoverRhythm.BARS_COUNT-1);
-            float x=4+(getWidth()-8)*u;
+            float x=4+(CoverRhythm.WIDTH-8)*u;
             column.setAlpha(Math.round((156+99*u)*alpha));
             if(scale>0){
                 float h=CoverRhythm.barHeight(frame,u)*scale;

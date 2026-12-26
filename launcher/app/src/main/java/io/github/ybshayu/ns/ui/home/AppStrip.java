@@ -7,7 +7,6 @@ import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.graphics.Paint;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -28,7 +27,7 @@ import io.github.ybshayu.ns.data.AppRepo;
 import io.github.ybshayu.ns.data.MusicTarget;
 import io.github.ybshayu.ns.data.Prefs;
 
-/** Five or six stable slots, with the drawer pinned first on each desktop. */
+/** A fixed action group followed by four or five user-managed apps. */
 final class AppStrip extends LinearLayout implements AppRepo.Listener {
     private final AppRepo repo;
     private final HomeScreen host;
@@ -52,6 +51,17 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         protected void menu(int index){edit(index);}
     };
     boolean dragging(){return drag.active();}
+    @Override protected void onMeasure(int widthSpec,int heightSpec){
+        if(page==0&&getChildCount()>0&&MeasureSpec.getMode(widthSpec)==MeasureSpec.EXACTLY){
+            // Use one integer pitch for every icon. Gravity.CENTER leaves rounding at the outer edges.
+            int cell=CockpitLayout.dailyDockCell(MeasureSpec.getSize(widthSpec),getChildCount());
+            LinearLayout fixed=(LinearLayout)getChildAt(0);
+            fixed.getLayoutParams().width=cell*fixed.getChildCount();
+            for(int i=0;i<fixed.getChildCount();i++)fixed.getChildAt(i).getLayoutParams().width=cell;
+            for(int i=1;i<getChildCount();i++)getChildAt(i).getLayoutParams().width=cell;
+        }
+        super.onMeasure(widthSpec,heightSpec);
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent e){
         return drag.handle(e)||super.dispatchTouchEvent(e);
     }
@@ -80,17 +90,13 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         boolean side=getOrientation()==VERTICAL;
         float cx=side?getWidth()*.5f:first.getRight();
         float cy=side?first.getBottom():getHeight()*.5f;
-        divider.setStrokeCap(Paint.Cap.ROUND);
-        divider.setStrokeWidth(1.6f);
-        divider.setColor(Color.red(ink)>135?0x85e1e5eb:0x65314459);
-        float half=18;
-        if(side)canvas.drawLine(cx-half,cy,cx+half,cy,divider);
-        else canvas.drawLine(cx,cy-half,cx,cy+half,divider);
+        CockpitArt.dockDivider(canvas,divider,cx,cy,side,host.light());
     }
     private final java.util.HashSet<String> hidden=new java.util.HashSet<String>();
 
     AppStrip(Context c, HomeScreen host,AppRepo repo,Prefs prefs,SharedPreferences store){
         super(c);this.host=host;this.repo=repo;this.prefs=prefs;this.store=store;
+        setBaselineAligned(false);
         setGravity(Gravity.CENTER);
     }
     protected void onAttachedToWindow(){super.onAttachedToWindow();repo.addListener(this);onAppsChanged();}
@@ -242,13 +248,48 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         if(APPS.equals(k))host.actions.onOpenApps();
         else host.actions.onOpenApp(k,name(k));
     }
+    private LinearLayout tile(String title,Drawable icon){
+        LinearLayout button=new LinearLayout(getContext());
+        button.setOrientation(VERTICAL);button.setGravity(Gravity.CENTER);
+        button.setBackground(HomeMenu.feedback(0,(ink&0x00ffffff)|0x22000000,18));
+        // With centre gravity, twice the optical offset in top padding moves only the content.
+        if(page!=1)button.setPadding(0,2*CockpitLayout.DOCK_TILE_OFFSET,0,0);
+        ImageView picture=new ImageView(getContext());
+        picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        picture.setImageDrawable(icon);
+        int size=page==1?36:40;
+        button.addView(picture,size,size);
+        TextView label=new TextView(getContext());
+        label.setGravity(Gravity.CENTER);label.setTextColor(ink);label.setSingleLine(true);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_PX,page==1?14:16);
+        label.setTypeface(Typeface.DEFAULT_BOLD);label.setIncludeFontPadding(false);
+        label.setEllipsize(TextUtils.TruncateAt.END);label.setText(title);
+        LayoutParams text=new LayoutParams(-1,page==1?20:23);
+        text.setMargins(4,page==1?3:4,4,0);button.addView(label,text);
+        return button;
+    }
+    private void addFixedActions(LinearLayout apps){
+        // Keep all fixed actions at child index zero so pins and drag previews share their indices.
+        LinearLayout fixed=new LinearLayout(getContext());
+        fixed.setOrientation(HORIZONTAL);
+        fixed.setBaselineAligned(false);
+        fixed.addView(apps,new LayoutParams(0,-1));
+        LinearLayout wallpaper=tile("壁纸",new CockpitArt.Glyph(IconPaths.IMG,ink,false));
+        wallpaper.setOnClickListener(new OnClickListener(){
+            public void onClick(View view){host.wallpaperMenu();}
+        });
+        fixed.addView(wallpaper,new LayoutParams(0,-1));
+        LinearLayout settings=tile("设置",new CockpitArt.Glyph(IconPaths.GEAR_FILL,ink,true));
+        settings.setOnClickListener(new OnClickListener(){
+            public void onClick(View view){host.actions.onOpenSettings();}
+        });
+        fixed.addView(settings,new LayoutParams(0,-1));
+        addView(fixed,new LayoutParams(0,-1));
+    }
     private void rebuild(){
         drag.cancel();pinFrom=pinTo=-1;removeAllViews();
         for(int i=0;i<slots();i++){
             final int slot=i;final String key=order.get(i);
-            LinearLayout button=new LinearLayout(getContext());
-            button.setOrientation(VERTICAL);button.setGravity(Gravity.CENTER);
-            button.setBackground(HomeMenu.feedback(0,(ink&0x00ffffff)|0x22000000,18));
             Drawable icon;
             final boolean empty=!APPS.equals(key)&&!installed.containsKey(key);
             if(empty)icon=new CockpitArt.Glyph("M12 4V20M4 12H20",ink,false);
@@ -258,24 +299,15 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
                 if(icon!=null&&icon.getConstantState()!=null)icon=icon.getConstantState().newDrawable(getResources()).mutate();
                 if(icon!=null)icon.setFilterBitmap(true);
             }
-            ImageView picture=new ImageView(getContext());
-            picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            picture.setImageDrawable(icon);
-            int size=page==1?36:40;
-            button.addView(picture,size,size);
-            TextView label=new TextView(getContext());
-            label.setGravity(Gravity.CENTER);label.setTextColor(ink);label.setSingleLine(true);
-            label.setTextSize(TypedValue.COMPLEX_UNIT_PX,page==1?14:16);
-            label.setTypeface(Typeface.DEFAULT_BOLD);label.setIncludeFontPadding(false);
-            label.setEllipsize(TextUtils.TruncateAt.END);label.setText(name(key));
-            LayoutParams text=new LayoutParams(-1,page==1?20:23);
-            text.setMargins(4,page==1?3:4,4,0);button.addView(label,text);
+            LinearLayout button=tile(name(key),icon);
             button.setOnClickListener(new OnClickListener(){public void onClick(View v){if(empty)choose(slot);else open(key);}});
             button.setOnLongClickListener(new OnLongClickListener(){public boolean onLongClick(View v){
                 if(empty||slot==0)edit(slot);else drag.begin(v);
                 return true;
             }});
-            addView(button,page==1?new LayoutParams(-1,0,1):new LayoutParams(0,-1,1));
+            if(page==0&&slot==0)addFixedActions(button);
+            else if(page==0)addView(button,new LayoutParams(0,-1));
+            else addView(button,page==1?new LayoutParams(-1,0,1):new LayoutParams(0,-1,1));
         }
     }
     private void persist(){store.edit().putString(key(),TextUtils.join(",",order)).apply();}
@@ -302,7 +334,7 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         if(n>1)items.add(page==1?"上移":"左移");
         if(n>0&&n+1<slots())items.add(page==1?"下移":"右移");
         if(n>0&&filled)items.add("移除");
-        items.add(slots()==6?"切换为 5 格":"切换为 6 格");
+        items.add("切换为 "+CockpitLayout.dockIcons(page,slots()==6?5:6)+" 格");
         items.add("恢复默认排列");
         final String[] names=items.toArray(new String[0]);
         host.menu.show(name(order.get(n)),names,2,-1,new HomeMenu.Icons(){

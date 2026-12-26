@@ -31,7 +31,20 @@ public final class CockpitLayoutTest {
                               b.bottom()<=a.y, label+" overlap");
                     }
                 }
-                check(h-l.dock.bottom()<=15, label+" dock");
+                check(h-l.dock.bottom()==(page==0?10:page==1?13:12),label+" dock bottom margin");
+                if(page!=1){
+                    int tileHeight=40+4+23;
+                    int top=(l.dock.h-tileHeight)/2+CockpitLayout.DOCK_TILE_OFFSET;
+                    check(top==(page==0?13:16)&&l.dock.h-top-tileHeight>=8,label+" lowered content fits");
+                    if(page==0)check(l.dock.y-l.audio.bottom()==16,label+" card clearance");
+                }
+                for(int slots=5;slots<=6;slots++){
+                    int icons=CockpitLayout.dockIcons(page,slots);
+                    int fixed=CockpitLayout.fixedDockIcons(page);
+                    check(fixed==(page==0?3:1)&&icons-fixed==slots-1,label+" fixed actions preserve app count");
+                    int length=page==1?l.dock.h-24:page==2?l.dock.right()-l.audio.right()-20:l.dock.w;
+                    check(length/icons>=(page==1?80:112),label+" shortcut size");
+                }
                 if (page==2) {
                     check(l.car.w==0 && l.weather.w==0 && l.audio.x>=l.dock.x &&
                           l.audio.y==l.dock.y && l.audio.h==l.dock.h &&
@@ -42,6 +55,26 @@ public final class CockpitLayoutTest {
                 }
             }
         }
-        System.out.println("CockpitLayout OK, "+sizes.length+" screens x 3 pages");
+        for(int slots=5;slots<=6;slots++){
+            int count=CockpitLayout.dockIcons(0,slots);
+            check(count==slots+2,"daily dock has seven or eight icons");
+            for(int width=1252;width<=3200;width++){
+                int cell=CockpitLayout.dailyDockCell(width,slots);
+                int group=cell*CockpitLayout.fixedDockIcons(0);
+                int used=group+(slots-1)*cell;
+                int left=(width-used)/2,right=width-used-left;
+                check(cell>=156&&left>=0&&right>=0&&Math.abs(left-right)<=1&&width-used<count,
+                        "daily dock fits with balanced margins");
+                int previous=0;
+                for(int i=0;i<count;i++){
+                    int start=left+(i<3?i*cell:group+(i-3)*cell);
+                    int centre=start+cell/2;
+                    if(i>0)check(centre-previous==cell,"uniform icon spacing across fixed group");
+                    if(i==3)check(Math.abs(previous+centre-2*(left+group))<=1,"divider centred");
+                    previous=centre;
+                }
+            }
+        }
+        System.out.println("CockpitLayout OK, "+sizes.length+" screens x 3 pages, 3898 daily dock layouts");
     }
 }

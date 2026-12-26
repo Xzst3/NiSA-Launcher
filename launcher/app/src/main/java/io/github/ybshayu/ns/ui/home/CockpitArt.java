@@ -31,6 +31,14 @@ final class CockpitArt {
         ink=day?0xff132440:0xfff8fbff;
         sub=day?0xff334865:0xffd2def2;
     }
+    static void dockDivider(Canvas canvas,Paint paint,float cx,float cy,boolean side,boolean light){
+        paint.setShader(null);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeWidth(1.6f);
+        paint.setColor(light?0x65314459:0x85e1e5eb);
+        if(side)canvas.drawLine(cx-18,cy,cx+18,cy,paint);
+        else canvas.drawLine(cx,cy-18,cx,cy+18,paint);
+    }
     static Bitmap load(Context c,String name,int sample) {
         InputStream in=null;
         try {

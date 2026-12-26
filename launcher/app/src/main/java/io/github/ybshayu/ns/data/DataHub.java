@@ -809,6 +809,12 @@ public final class DataHub {
         if (cb != null) cb.onResult(msg);
     }
 
+    /** Bluetooth only estimates its position locally. Offer seeking only for real transports. */
+    public boolean canSeek() {
+        return now.durationMs > 0 && (powerampSelected() ||
+                (now == usbSlot && curSource == SourceClient.SRC_USB_MUSIC && usbClient != null));
+    }
+
     /** v2.8.0：进度条跳转，按当前音源分发。FM 没有进度，忽略。 */
     public void seekTo(long posMs) {
         if(powerampSelected()){poweramp.command(PowerampClient.SEEK,posMs);return;}

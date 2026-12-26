@@ -3,6 +3,11 @@ package io.github.ybshayu.ns.ui.home;
 /** Logical dimensions, scaled uniformly by ScalingRoot. No 16:9 letterboxing. */
 public final class CockpitLayout {
     public static final int STATUS_HEIGHT=57;
+    static final int DOCK_TILE_OFFSET=3;
+    // Slot zero is the fixed group. The persisted app positions still start at one.
+    static int fixedDockIcons(int page){return page==0?3:1;}
+    static int dockIcons(int page,int slots){return slots-1+fixedDockIcons(page);}
+    static int dailyDockCell(int width,int slots){return width/dockIcons(0,slots);}
     public static final class Box {
         public int x, y, w, h;
         void set(int x, int y, int w, int h) {
@@ -22,7 +27,7 @@ public final class CockpitLayout {
             car.set(14,status,col,height);
             audio.set(26+col,status,w-52-2*col,height);
             weather.set(w-14-col,status,col,height);
-            dock.set(14,h-101,w-28,88);
+            dock.set(14,h-88-10,w-28,88);
         } else if (page==1) {
             int side=Math.max(361, Math.min(520,Math.round(w*.282f)));
             int height=h-status-13, upper=Math.round((height-12)*.525f);
@@ -31,8 +36,8 @@ public final class CockpitLayout {
             weather.set(w-14-side,status,side,upper);
             audio.set(weather.x,status+12+upper,side,height-12-upper);
         } else {
-            dock.set(17,h-109,w-34,94);
-            audio.set(34,h-109,Math.min(540,Math.round(w*.316f)),94);
+            dock.set(17,h-94-12,w-34,94);
+            audio.set(34,dock.y,Math.min(540,Math.round(w*.316f)),dock.h);
         }
     }
 }

@@ -1,5 +1,6 @@
 package io.github.ybshayu.ns.ui.home;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.*;
@@ -17,6 +18,7 @@ public final class HomeScreen extends FrameLayout {
     public interface Listener {
         void onToggleDayNight();
         void onHomeLockChanged(boolean locked);
+        void onBlankScreen();
         boolean onToggle(int which, boolean on);
         void onOpenHome();
         void onSwitchHomeLayout();
@@ -39,13 +41,23 @@ public final class HomeScreen extends FrameLayout {
     final HomeMenu menu;
     private final ControlSheet sheet;
     private final StatusBar.Indicators indicators;
+    private final CoverDock dockPull=new CoverDock();
+    private final ValueAnimator slide=ValueAnimator.ofFloat(0f,1f);
+    private float dockAmount=1;
     private final Runnable hideBar=new Runnable(){
         public void run(){
-            if(page==2&&bar&&running&&!pinning&&!hasMenu()&&!music.tracking()){bar=false;sync();}
+            if(page==2&&bar&&!listening&&running&&!pinning&&!hasMenu()&&!music.tracking()
+                    &&!press.active&&!dockPull.armed&&!strip.dragging())slideDock(false);
         }
     };
     private final DriveView drive;
     private final NowPlaying music;
+    private final ListeningView player;
+    private final CoverPress press=new CoverPress();
+    private final int slop;
+    private boolean listening;
+    private DataHub.Music seekSource;
+    private int seekRevision;
     private final SpectrumView spectrum;
     private final CockpitLayout.Box rhythmBox=new CockpitLayout.Box();
     private int coverRhythm;
@@ -70,12 +82,19 @@ public final class HomeScreen extends FrameLayout {
         hub=DataHub.get(c);art=new CockpitArt(c);
         inner.clockFace(art.bold);
         photo=new CoverPhoto(c);addView(photo);
-        glass=new GlassLayer(c,layout,photo);addView(glass);
+        glass=new GlassLayer(c,layout,photo);
+        player=new ListeningView(c,art,hub,glass);addView(player);addView(glass);
+        slop=Math.max(12,ViewConfiguration.get(c).getScaledTouchSlop());
+        player.style=store.getInt("playerStyle",ListeningLayout.STARS);
+        if(player.style<0||player.style>=ListeningLayout.STYLES.length)player.style=ListeningLayout.STARS;
         drive=new DriveView(c,art,hub);addView(drive);
         forecast=new ForecastView(c,art,hub,store);addView(forecast);
         music=new NowPlaying(c,art,hub,this);addView(music);
         spectrum=new SpectrumView(c,art,music);addView(spectrum);
         strip=new AppStrip(c,this,repo,prefs,store);addView(strip);
+        slide.addUpdateListener(new ValueAnimator.AnimatorUpdateListener(){
+            public void onAnimationUpdate(ValueAnimator a){positionDock((Float)a.getAnimatedValue());}
+        });
         header=new Header(c);addView(header);
         menu=new HomeMenu(c,this);addView(menu);
         sheet=new ControlSheet(c,this,prefs,store);
@@ -87,7 +106,7 @@ public final class HomeScreen extends FrameLayout {
         };
         header.setOnLongClickListener(menu);drive.setOnLongClickListener(menu);
         header.setOnClickListener(new OnClickListener(){public void onClick(View v){
-            if(page==2){bar=!bar;sync();}else options();
+            if(page!=2)options();
         }});
         drive.setOnClickListener(new OnClickListener(){public void onClick(View v){
             if(page==1)toggle("metrics",true);else setPage(1,true);
@@ -160,27 +179,199 @@ public final class HomeScreen extends FrameLayout {
     }
     void pinning(boolean active){
         pinning=active;
-        if(active&&page==2&&!bar){bar=true;sync();}
+        if(active&&page==2){
+            closePlayer();
+            snapDock(true);
+        }
         touchCover();
+    }
+    // The wallpaper stays put. Only the cached glass, pinned apps and music controls move.
+    private void positionDock(float amount){
+        dockAmount=amount;
+        glass.dockAmount(amount);
+        int visibility=listening?GONE:amount>0?VISIBLE:INVISIBLE;
+        strip.setVisibility(visibility);
+        music.setVisibility(visibility);
+        float dy=(1-amount)*Math.max(0,getHeight()-layout.dock.y);
+        strip.setTranslationY(dy);music.setTranslationY(dy);
+    }
+    private void snapDock(boolean show){
+        slide.cancel();dockPull.reset();
+        bar=page!=2||(!listening&&show);
+        positionDock(bar?1:0);
+    }
+    private void slideDock(boolean show){
+        if(page!=2||listening)return;
+        slide.cancel();
+        bar=show;
+        float end=show?1:0;
+        if(dockAmount==end){touchCover();return;}
+        slide.setFloatValues(dockAmount,end);
+        slide.setDuration(120+Math.round((show?180:125)*Math.abs(end-dockAmount)));
+        slide.setInterpolator(show?new android.view.animation.DecelerateInterpolator(1.8f):
+                new android.view.animation.AccelerateDecelerateInterpolator());
+        slide.start();
+        touchCover();
+    }
+    private void enterCover(){
+        if(page!=2||listening||!running||pinning)return;
+        snapDock(false);
+        slideDock(true);
     }
     void touchCover(){
         removeCallbacks(hideBar);
-        if(page==2&&bar&&running&&!pinning&&store.getBoolean("autoHide",true)&&!hasMenu())
-            postDelayed(hideBar,18000);
+        if(page==2&&bar&&!listening&&running&&!pinning&&store.getBoolean("autoHide",true)&&!hasMenu())
+            postDelayed(hideBar,CoverDock.HIDE_MS);
     }
     @Override protected void onDetachedFromWindow(){
-        removeCallbacks(hideBar);super.onDetachedFromWindow();
+        slide.cancel();dockPull.reset();cancelCover();removeCallbacks(hideBar);super.onDetachedFromWindow();
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(!focused){cancelCover();snapDock(bar);removeCallbacks(hideBar);}
+        else touchCover();
+    }
+    private final Runnable holdCover=new Runnable(){
+        public void run(){
+            if(!running||page!=2||!isShown()||!hasWindowFocus()||hasMenu()||pinning||!press.hold())return;
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            player.touch(0,-1);
+            listening=!listening;bar=!listening;sync();enterCover();
+        }
+    };
+    private void cancelCover(){
+        removeCallbacks(holdCover);press.reset();seekSource=null;player.touch(0,-1);
+    }
+    public boolean ownsPlayerGesture(){return listening||press.held||dockPull.dragging;}
+    public boolean closePlayer(){
+        if(!listening)return false;
+        dismissMenu();
+        cancelCover();listening=false;bar=true;sync();enterCover();return true;
+    }
+    private void chooseStyle(){
+        menu.show("播放页样式",ListeningLayout.STYLES,3,player.style,new HomeMenu.Icons(){
+            final String[] glyph={
+                    "M4 5H20V19H4Z M8 10H16 M8 14H13",
+                    "M3 10V14 M8 5V19 M13 8V16 M18 3V21 M22 10V14",
+                    "M10 3L12 10L19 12L12 14L10 21L8 14L2 12L8 10Z M19 2V8 M16 5H22"};
+            public android.graphics.drawable.Drawable get(int i){
+                return new CockpitArt.Glyph(glyph[i],0xffecf5ff,false);
+            }
+        },new HomeMenu.Pick(){
+            public void select(int i){
+                player.style=i;store.edit().putInt("playerStyle",i).apply();
+                player.invalidate();updateSpectrum();
+            }
+        });
+    }
+    private boolean validSeek(){
+        return seekSource!=null&&seekSource==hub.now&&seekSource.trackRevision==seekRevision&&hub.canSeek();
+    }
+    private int coverTarget(float x,float y){
+        if(!listening)return ListeningLayout.NONE;
+        int key=player.box.target(x,y);
+        if(key==ListeningLayout.SEEK&&hub.now.source==1)return ListeningLayout.NONE;
+        if(key==ListeningLayout.WAVE&&!spectrum.hasWave())return ListeningLayout.NONE;
+        return key;
+    }
+    private void coverAction(int action,float x){
+        switch(action){
+            case ListeningLayout.TOGGLE_TOOLS:player.toggleTools();break;
+            case ListeningLayout.STYLE:chooseStyle();break;
+            case ListeningLayout.WAVE:
+                if(spectrum.hasWave())chooseStyle();
+                break;
+            case ListeningLayout.BACK:closePlayer();break;
+            case ListeningLayout.ALBUM:openMusic();break;
+            case ListeningLayout.PLAY:actions.onMusicToggle();break;
+            case ListeningLayout.PREV:actions.onMusicPrev();break;
+            case ListeningLayout.NEXT:actions.onMusicNext();break;
+            case ListeningLayout.SEEK:if(validSeek())actions.onSeek(player.box.ratio(x));break;
+        }
+    }
+    private boolean pullDock(MotionEvent e){
+        if(!dockPull.armed)return false;
+        int event=e.getActionMasked();
+        if(event==MotionEvent.ACTION_POINTER_DOWN||event==MotionEvent.ACTION_CANCEL){
+            boolean grabbed=dockPull.dragging;
+            dockPull.reset();
+            if(grabbed)slideDock(bar);
+            return grabbed;
+        }
+        if(event!=MotionEvent.ACTION_MOVE&&event!=MotionEvent.ACTION_UP)return false;
+        if(strip.dragging()||hasMenu()||pinning||music.choosingPlayer()||press.held){
+            dockPull.reset();return false;
+        }
+        boolean grabbed=dockPull.dragging;
+        if(!dockPull.move(e.getX(),e.getY())){
+            if(event==MotionEvent.ACTION_UP)dockPull.reset();
+            return false;
+        }
+        if(!grabbed){
+            // Cancel any pending app launch or transport tap before moving the dock.
+            slide.cancel();
+            if(!press.active){
+                MotionEvent cancel=MotionEvent.obtain(e);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                try{super.dispatchTouchEvent(cancel);}finally{cancel.recycle();}
+            }
+            cancelCover();
+        }
+        if(event==MotionEvent.ACTION_UP){
+            boolean show=dockPull.settle(e.getY());
+            dockPull.reset();slideDock(show);
+        }else positionDock(dockPull.amount(e.getY()));
+        return true;
     }
     @Override public boolean dispatchTouchEvent(MotionEvent e){
         if(page==2){
-            if(e.getActionMasked()==MotionEvent.ACTION_DOWN)removeCallbacks(hideBar);
-            else if(e.getActionMasked()==MotionEvent.ACTION_UP||e.getActionMasked()==MotionEvent.ACTION_CANCEL)touchCover();
+            int event=e.getActionMasked();
+            float x=e.getX(),y=e.getY();
+            // The full glass rectangle, including dividers, belongs to the dock.
+            if(event==MotionEvent.ACTION_DOWN){
+                removeCallbacks(hideBar);cancelCover();
+                dockPull.reset();
+                if(!pinning&&!hasMenu()&&!listening){
+                    if(slide.isRunning()&&y>=layout.dock.y) snapDock(bar);
+                    dockPull.start(x,y,getHeight(),layout.dock.y,dockAmount,slop);
+                }
+                if(!pinning&&!hasMenu()&&!ListeningLayout.inDock(layout.dock,!listening&&dockAmount>0,x,y)){
+                    int key=coverTarget(x,y);
+                    if(key==ListeningLayout.SEEK&&hub.canSeek()){
+                        seekSource=hub.now;seekRevision=seekSource.trackRevision;
+                    }else if(key==ListeningLayout.SEEK)key=CoverPress.IGNORE;
+                    press.start(listening,x,y,key,slop);
+                    player.touch(key,-1);
+                    postDelayed(holdCover,ViewConfiguration.getLongPressTimeout());
+                    return true;
+                }
+            }else if(pullDock(e))return true;
+            else if(press.active){
+                if(event==MotionEvent.ACTION_CANCEL||event==MotionEvent.ACTION_POINTER_DOWN){
+                    cancelCover();touchCover();
+                }else if(event==MotionEvent.ACTION_MOVE&&!press.held){
+                    press.move(x,y);
+                    if(press.moved){
+                        removeCallbacks(holdCover);
+                        player.touch(0,press.seeking()&&validSeek()?player.box.ratio(x):-1);
+                    }
+                }else if(event==MotionEvent.ACTION_UP){
+                    removeCallbacks(holdCover);
+                    int command=press.finish(x,y,coverTarget(x,y));
+                    player.touch(0,-1);
+                    coverAction(command,x);seekSource=null;touchCover();
+                }
+                return true;
+            }else if(event==MotionEvent.ACTION_UP||event==MotionEvent.ACTION_CANCEL)touchCover();
         }
-        return super.dispatchTouchEvent(e);
+        return super.dispatchTouchEvent(e)||dockPull.armed;
     }
     public void running(boolean on){
+        if(!on){cancelCover();snapDock(bar);}
+        else if(!running&&page==2&&!listening)snapDock(true);
         running=on;drive.running(on&&page!=2&&getVisibility()==VISIBLE);
-        boolean motion=on&&page==2&&store.getBoolean("motion",true);
+        player.running(on&&listening);
+        boolean motion=on&&page==2&&!listening&&store.getBoolean("motion",true);
         photo.running(motion);
         updateSpectrum();
         touchCover();
@@ -196,8 +387,9 @@ public final class HomeScreen extends FrameLayout {
             android.widget.Toast.makeText(getContext(),"主页已锁定，长按空白处或车模可解锁",0).show();return;
         }
         dismissMenu();
-        page=index;bar=true;
+        cancelCover();listening=false;page=index;bar=true;
         sync();
+        if(animate)enterCover();
         if(animate&&page!=2){drive.setTranslationY(9);drive.animate().translationY(0).setDuration(180).start();}
         if(actions!=null)actions.onPageChanged(page);
     }
@@ -211,7 +403,6 @@ public final class HomeScreen extends FrameLayout {
         migrateAppearance();
         boolean day=store.getBoolean("sharedLight",true);
         art.theme(day);
-        boolean shown=!cover||bar;
         String source="";
         if(cover){
             source=store.getString("cover", "");
@@ -219,15 +410,20 @@ public final class HomeScreen extends FrameLayout {
             if(source.startsWith("/") ? !new File(source).isFile() : BuiltinWallpaper.find(source)==null)
                 source=BuiltinWallpaper.LOL.file;
         }
-        header.setContentDescription(cover?"显示或收起底栏":"桌面显示选项");
+        header.setContentDescription(cover?"从底部上滑显示底栏，下滑收起，长按进入播放页":"桌面显示选项");
+        header.setVisibility(listening?GONE:VISIBLE);
+        header.setClickable(!cover);header.setLongClickable(!cover);
+        player.setVisibility(listening?VISIBLE:GONE);
+        photo.setVisibility(listening?INVISIBLE:VISIBLE);
         indicators.setVisibility(cover?GONE:VISIBLE);
         glass.strength(frost());
-        glass.set(page,day,bar,source,cover?null:custom,cover?null:wallpaper,cover?0:revision);
+        glass.set(page,day,source,cover?null:custom,cover?null:wallpaper,cover?0:revision);
+        snapDock(bar);
         drive.setVisibility(cover?GONE:VISIBLE);
         drive.configure(page==1,store.getBoolean("metrics",true));running(running);
         forecast.expanded=page==0;forecast.setVisibility(cover?GONE:VISIBLE);
-        music.setVisibility(shown?VISIBLE:GONE);music.configure(page);
-        strip.setVisibility(shown?VISIBLE:GONE);strip.configure(page,art.ink);
+        music.configure(page);
+        strip.configure(page,art.ink);
         header.refresh();refresh();requestLayout();
     }
     int coverRhythm(){return coverRhythm;}
@@ -237,10 +433,15 @@ public final class HomeScreen extends FrameLayout {
         updateSpectrum();
     }
     private void updateSpectrum(){
-        spectrum.active(running&&page>=0&&getVisibility()==VISIBLE,
-                page==2?coverRhythm:CoverRhythm.CARD,hub.now);
+        spectrum.listening(listening?player.box:null,player.style);
+        int style=page==2?coverRhythm:CoverRhythm.CARD;
+        if(listening)style=player.style==ListeningLayout.SIMPLE?CoverRhythm.OFF:
+                player.style==ListeningLayout.DESKTOP?CoverRhythm.BARS:CoverRhythm.WAVE;
+        spectrum.active(running&&page>=0&&getVisibility()==VISIBLE,style,hub.now);
     }
     public void refresh(){
+        if(press.seeking()&&!validSeek())player.touch(0,-1);
+        player.refresh(header.clock);
         updateSpectrum();
         drive.refresh();music.invalidate();forecast.refresh();header.invalidate();
         indicators.refresh();inner.refresh();sheet.refresh();
@@ -249,6 +450,7 @@ public final class HomeScreen extends FrameLayout {
         if(!time.equals(header.clock)||!(date+"   "+week).equals(header.date)){
             header.clock=time;header.date=date+"   "+week;
             inner.setClock(time,header.date);header.refresh();
+            player.refresh(time);
         }
     }
     private static int exact(int v){return MeasureSpec.makeMeasureSpec(Math.max(0,v),MeasureSpec.EXACTLY);}
@@ -264,21 +466,27 @@ public final class HomeScreen extends FrameLayout {
         photo.measure(exact(w),exact(h));glass.measure(exact(w),exact(h));
         if(hasMenu())menu.measure(exact(w),exact(h));
         if(page!=2)indicators.measure(MeasureSpec.makeMeasureSpec(260,MeasureSpec.AT_MOST),exact(layout.status));
-        header.measure(exact(page==2?w:340),exact(page==2?(bar?layout.dock.y:h):layout.status));
+        header.measure(exact(page==2?w:340),exact(page==2?h:layout.status));
         measureBox(drive,layout.car);measureBox(music,layout.audio);measureBox(forecast,layout.weather);
-        if(page==2)CoverRhythm.place(rhythmBox,w,h,header.right);
+        if(listening){
+            player.measure(exact(w),exact(h));
+            player.arrange(w,h);
+            rhythmBox.set(0,0,w,player.box.screenBottom);
+        }else if(page==2)CoverRhythm.place(rhythmBox,w,h,header.right);
         measureBox(spectrum,page==2?rhythmBox:layout.audio);
-        int start=page==2?layout.audio.right()+20:layout.dock.x;
+        int start=page==2&&!listening?layout.audio.right()+20:layout.dock.x;
         if(strip.getVisibility()!=GONE)strip.measure(exact(layout.dock.right()-start),exact(layout.dock.h));
         setMeasuredDimension(w,h);
     }
     protected void onLayout(boolean changed,int l,int t,int r,int b){
         photo.layout(0,0,r-l,b-t);glass.layout(0,0,r-l,b-t);
+        if(listening)player.layout(0,0,r-l,b-t);
         if(hasMenu())menu.layout(0,0,r-l,b-t);
         place(drive,layout.car);place(forecast,layout.weather);place(music,layout.audio);
         place(spectrum,page==2?rhythmBox:layout.audio);
-        int start=page==2?layout.audio.right()+20:layout.dock.x;
+        int start=page==2&&!listening?layout.audio.right()+20:layout.dock.x;
         if(strip.getVisibility()!=GONE)strip.layout(start,layout.dock.y,layout.dock.right(),layout.dock.bottom());
+        if(page==2&&!listening)positionDock(dockAmount);
         header.layout(0,0,header.getMeasuredWidth(),header.getMeasuredHeight());
         if(page!=2)indicators.layout(r-l-12-indicators.getMeasuredWidth(),0,r-l-12,layout.status);
     }
@@ -326,7 +534,7 @@ public final class HomeScreen extends FrameLayout {
     }
     public void modes(){sheet.show(ControlSheet.MODES);}
     void options(){
-        if(page==2&&!bar){bar=true;sync();}
+        if(page==2)return;
         sheet.show(ControlSheet.APPEARANCE);
     }
     void wallpaperMenu(){

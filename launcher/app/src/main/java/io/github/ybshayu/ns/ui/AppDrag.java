@@ -31,8 +31,9 @@ public abstract class AppDrag {
 
     protected abstract void drop(int from,int to);
     protected abstract void menu(int position);
-    protected void started(int position){}
-    protected void stopped(){}
+    protected void started(int position,View tile){}
+    protected void moving(){}
+    protected void stopped(boolean selecting){}
 
     private int first(){return grid==null?0:grid.getFirstVisiblePosition();}
     public boolean active(){return source>=0;}
@@ -55,7 +56,7 @@ public abstract class AppDrag {
         source=target=position;
         moved=false;
         offsetX=v.getLeft()-downX;offsetY=v.getTop()-downY;
-        started(source);
+        started(source,v);
         host.requestDisallowInterceptTouchEvent(true);
         host.invalidate();
     }
@@ -74,7 +75,10 @@ public abstract class AppDrag {
             return false;
         }
         x=e.getX();y=e.getY();
-        if(Math.abs(x-downX)>slop||Math.abs(y-downY)>slop)moved=true;
+        if(!moved&&(Math.abs(x-downX)>slop||Math.abs(y-downY)>slop)){
+            moved=true;
+            moving();
+        }
         if(action==MotionEvent.ACTION_MOVE){
             target=nearest();
             if(grid!=null&&moved&&!autoScrolling)scroll.run();
@@ -89,7 +93,7 @@ public abstract class AppDrag {
             forwardCancel=true;
             try{host.dispatchTouchEvent(cancel);}
             finally{forwardCancel=false;cancel.recycle();}
-            cancel();
+            end(action==MotionEvent.ACTION_UP&&!reorder);
             if(action==MotionEvent.ACTION_UP){
                 if(!reorder)menu(from);
                 else if(to>=minIndex&&to!=from)drop(from,to);
@@ -98,11 +102,13 @@ public abstract class AppDrag {
         return true;
     }
 
-    public void cancel(){
+    public void cancel(){end(false);}
+
+    private void end(boolean selecting){
         tracking=false;
         if(!active())return;
         source=target=-1;
-        stopped();
+        stopped(selecting);
         shadow=null;
         host.removeCallbacks(scroll);
         autoScrolling=false;
@@ -131,6 +137,9 @@ public abstract class AppDrag {
         float distance=Float.MAX_VALUE;
         for(int i=0;i<host.getChildCount();i++){
             View item=host.getChildAt(i);
+            // Use the same half-open slot bounds as pinning an app from the drawer.
+            if(grid==null&&x>=item.getLeft()&&x<item.getRight()
+                    &&y>=item.getTop()&&y<item.getBottom())return i<minIndex?-1:i;
             float dx=x-(item.getLeft()+item.getRight())*.5f;
             float dy=y-(item.getTop()+item.getBottom())*.5f;
             float d=dx*dx+dy*dy;

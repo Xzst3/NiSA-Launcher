@@ -24,6 +24,7 @@ final class ControlSheet extends FrameLayout {
     private int ink,soft,accent,rowTint,pressed;
     private static final String SCREEN="M5 3H19A3 3 0 0 1 22 6V14A3 3 0 0 1 19 17H5A3 3 0 0 1 2 14V6A3 3 0 0 1 5 3Z M8 21H16 M10 3V17 M10 10H22";
     private static final String LOCK="M5 10H19V21H5Z M8 10V7A4 4 0 1 1 16 7V10 M12 14V17";
+    private static final String POWER="M12 2V12 M6.5 5.5A9 9 0 1 0 17.5 5.5";
     private static final String ARROW="M9 6L15 12L9 18";
     private final HomeScreen home;
     private final DataHub hub;
@@ -62,6 +63,17 @@ final class ControlSheet extends FrameLayout {
         String name=mode==MODES?"屏幕模式":mode==APPEARANCE?"桌面外观":"控制中心";
         TextView heading=label(name,25,ink);heading.setPadding(6,0,0,0);
         title.addView(heading,Ui.lp(0,-2,1));
+        if(mode==CONNECTIONS){
+            LinearLayout blank=row();blank.setGravity(Gravity.CENTER);
+            blank.setBackground(HomeMenu.feedback(light?0x1e1269ce:0x23a2caff,pressed,24));
+            blank.addView(Ui.icon(c,POWER,23,accent),Ui.lpm(23,23,0,0,0,8,0));
+            blank.addView(label("关闭屏幕",18,ink));
+            blank.setContentDescription("关闭屏幕，轻触任意位置恢复");
+            blank.setOnClickListener(new OnClickListener(){public void onClick(View v){
+                if(close())home.actions.onBlankScreen();
+            }});
+            title.addView(blank,Ui.lpm(150,48,0,0,0,14,0));
+        }
         FrameLayout close=new FrameLayout(c);
         close.setBackground(HomeMenu.feedback(light?0x18132440:0x18ffffff,pressed,24));
         close.setContentDescription("关闭");
@@ -221,7 +233,7 @@ final class ControlSheet extends FrameLayout {
         final TextView[] options=new TextView[2];
         for(int i=0;i<2;i++){
             final int count=i+5;
-            TextView btn=label(count+" 格",19,ink);
+            TextView btn=label(CockpitLayout.dockIcons(home.pageIndex(),count)+" 格",19,ink);
             options[i]=btn;btn.setGravity(Gravity.CENTER);
             btn.setOnClickListener(new OnClickListener(){public void onClick(View v){
                 home.dockSlots(count);markChoice(options,home.dockSlots()-5);

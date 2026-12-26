@@ -19,7 +19,7 @@ final class NowPlaying extends View {
     private Bitmap displayed;
     private int page;
     private float cx,cy,step,downX,downY,drag=-1;
-    private boolean moved,choosing,tracking;
+    private boolean moved,choosing,tracking,readOnlyTrack;
     private DataHub.Music dragSource;
     private int dragRevision;
 
@@ -27,6 +27,7 @@ final class NowPlaying extends View {
         if(drag>=0&&(dragSource!=hub.now||dragRevision!=dragSource.trackRevision))cancelTouch();
     }
     boolean tracking(){return tracking;}
+    boolean choosingPlayer(){return choosing;}
     private void cancelTouch(){
         removeCallbacks(hold);
         tracking=choosing=moved=false;
@@ -151,10 +152,12 @@ final class NowPlaying extends View {
             case MotionEvent.ACTION_DOWN:
                 removeCallbacks(hold);tracking=true;choosing=false;pressedKey=2;drag=-1;
                 moved=false;downX=x;downY=y;
+                readOnlyTrack=!track.isEmpty()&&hub.now.source!=1&&!hub.canSeek()
+                        &&Math.abs(y-track.centerY())<=25&&x>=track.left&&x<=track.right;
                 if(overControls(x,y)){
                     pressedKey=Math.round((x-cx)/step);invalidate();
                 }
-                if(!track.isEmpty()&&Math.abs(y-track.centerY())<=25&&hub.now.durationMs>0&&hub.now.source!=1){
+                if(!track.isEmpty()&&Math.abs(y-track.centerY())<=25&&hub.canSeek()){
                     dragSource=hub.now;dragRevision=dragSource.trackRevision;
                     drag=ratio(x);invalidate();
                 }
@@ -175,6 +178,7 @@ final class NowPlaying extends View {
                 if(choosing){choosing=false;return true;}
                 boolean wasControl=pressedKey!=2;
                 pressedKey=2;invalidate();
+                if(readOnlyTrack)return true;
                 if(drag>=0){drag=-1;host.actions.onSeek(ratio(x));invalidate();return true;}
                 // Resolve only once on release. A scrub or a long press already returned above.
                 float dx=x-downX,dy=y-downY;

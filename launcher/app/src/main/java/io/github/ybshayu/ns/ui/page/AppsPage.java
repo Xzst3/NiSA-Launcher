@@ -38,6 +38,7 @@ import io.github.ybshayu.ns.ui.IconView;
 import io.github.ybshayu.ns.ui.Ui;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -54,8 +55,8 @@ public class AppsPage extends Page implements AppRepo.Listener {
     private static final int MUTED = 0xffbdcce0;
     private static final int ACCENT = 0xff246ed5;
     private static final String HIDE = "M3 3L21 21M4 8L1.5 12C4 16 8 19 14 19M8 6C14 4 20 8 22.5 12L19.5 16M9 10C7 14 11 17 14 15";
-    private static final String MOVE = "M3 8H20L16 4M21 16H4L8 20";
-    private static final String[] CATEGORIES = {"全部", "常用", "下载", "系统"};
+    private static final int HIDDEN = 4;
+    private static final String[] CATEGORIES = {"全部", "常用", "下载", "系统", "已隐藏"};
 
     private final AppRepo repo;
     private final Prefs prefs;
@@ -63,15 +64,12 @@ public class AppsPage extends Page implements AppRepo.Listener {
     private final TextView[] segments = new TextView[CATEGORIES.length];
     private final DrawerGrid grid;
     private final DrawerAdapter adapter = new DrawerAdapter();
-    private final LinearLayout categories, tools, searchBox, organise, toolRow;
+    private final LinearLayout toolRow;
     private final EditText input;
-    private final IconView clear, organiseIcon;
-    private final View spacer;
-    private final TextView empty, organiseText, editingHint, hiddenButton;
+    private final IconView clear;
+    private final TextView empty;
     private Listener listener;
     private int category;
-    private boolean editing, hidden;
-    private String selected;
     private FrameLayout menu;
     private ImageView menuIcon;
     private AppRepo.Entry menuApp;
@@ -80,6 +78,9 @@ public class AppsPage extends Page implements AppRepo.Listener {
 
     public AppsPage(Context c, AppRepo repo, Prefs prefs, Drawable menuBackground) {
         super(c, "应用", "");
+        // Keep the entire gesture, including a second finger, with the original grid target.
+        // The action card added on long press can only receive a new touch after release.
+        setMotionEventSplittingEnabled(false);
         this.menuBackground=menuBackground;
         this.repo=repo;
         this.prefs=prefs;
@@ -88,7 +89,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
         toolRow.setFocusableInTouchMode(true);
         body.addView(toolRow,Ui.lpm(-1,62,0,14,6,14,10));
 
-        categories=Ui.row(c);
+        LinearLayout categories=Ui.row(c);
         categories.setGravity(Gravity.CENTER_VERTICAL);
         categories.setPadding(5,5,5,5);
         categories.setBackground(Ui.glass(29,0x1fffffff,0));
@@ -98,6 +99,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
             tab.setOnClickListener(new OnClickListener(){
                 public void onClick(View v){
                     closeKeyboard();
+                    if(id==HIDDEN&&category!=HIDDEN&&host!=null)host.toast("点按图标恢复应用");
                     category=id;
                     update(true);
                 }
@@ -107,26 +109,9 @@ public class AppsPage extends Page implements AppRepo.Listener {
         }
         toolRow.addView(categories,Ui.lp(520,58));
 
-        tools=Ui.row(c);
-        tools.setGravity(Gravity.CENTER_VERTICAL);
-        editingHint=label("",20,MUTED);
-        editingHint.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);
-        tools.addView(editingHint,Ui.lp(0,-1,1));
-        hiddenButton=label("",20,WHITE);
-        hiddenButton.setBackground(button(0x20ffffff,26));
-        hiddenButton.setOnClickListener(new OnClickListener(){
-            public void onClick(View v){
-                selected=null;
-                hidden=!hidden;
-                update(true);
-            }
-        });
-        tools.addView(hiddenButton,Ui.lp(166,54));
-        toolRow.addView(tools,Ui.lp(0,-1,1));
-        spacer=Ui.spacer(c);
-        toolRow.addView(spacer);
+        toolRow.addView(Ui.spacer(c));
 
-        searchBox=Ui.row(c);
+        final LinearLayout searchBox=Ui.row(c);
         searchBox.setGravity(Gravity.CENTER_VERTICAL);
         searchBox.setPadding(18,0,5,0);
         searchBox.setBackground(Ui.glass(28,0x20ffffff,0));
@@ -177,17 +162,6 @@ public class AppsPage extends Page implements AppRepo.Listener {
             }
         });
         toolRow.addView(searchBox,Ui.lp(292,56));
-
-        organise=Ui.row(c);
-        organise.setGravity(Gravity.CENTER);
-        organiseIcon=Ui.icon(c,IconPaths.SLIDERS,25,WHITE);
-        organise.addView(organiseIcon,Ui.lpm(25,25,0,0,0,9,0));
-        organiseText=label("整理",21,WHITE);
-        organise.addView(organiseText);
-        organise.setOnClickListener(new OnClickListener(){
-            public void onClick(View v){setArrangeMode(!editing);}
-        });
-        toolRow.addView(organise,Ui.lpm(130,56,0,16,0,0,0));
 
         FrameLayout pane=Ui.frame(c);
         body.addView(pane,Ui.lp(-1,0,1));
@@ -240,37 +214,27 @@ public class AppsPage extends Page implements AppRepo.Listener {
     }
 
     public boolean hasOverlay(){
-        return grid.drag.active()||menu!=null||editing||input.hasFocus()||input.length()>0;
+        return grid.drag.active()||menu!=null||input.hasFocus()||input.length()>0;
     }
 
     public boolean closeTop(){
         if(grid.drag.active()){grid.drag.cancel();return true;}
         if(menu!=null){dismissUninstallOverlay();return true;}
-        if(hidden){hidden=false;update(true);return true;}
-        if(selected!=null){selected=null;update(false);return true;}
-        if(editing){setArrangeMode(false);return true;}
         if(input.hasFocus()||input.length()>0){
             closeKeyboard();input.setText("");return true;
         }
+        if(category==HIDDEN){category=0;update(true);return true;}
         return false;
     }
 
-    public void exitArrange(){
+    public void dismissOverlays(){
         grid.drag.cancel();
         dismissUninstallOverlay();
         closeKeyboard();
+        boolean reset=category==HIDDEN;
+        if(reset)category=0;
         if(input.length()>0)input.setText("");
-        if(editing)setArrangeMode(false);
-    }
-
-    public void setArrangeMode(boolean on){
-        dismissUninstallOverlay();
-        closeKeyboard();
-        if(on && input.length()!=0)input.setText("");
-        editing=on;
-        hidden=false;
-        selected=null;
-        update(true);
+        else if(reset)update(true);
     }
 
     private static String name(AppRepo.Entry app){
@@ -298,6 +262,15 @@ public class AppsPage extends Page implements AppRepo.Listener {
             if(current==null)dismissUninstallOverlay();
             else showIcon(menuIcon,current);
         }
+        // AppRepo replaces all entries on package changes. Icon loads keep the same entries
+        // and must not reset the adapter or cancel the gesture under the user's finger.
+        if(grid.draggedApp!=null&&repo.apps().contains(grid.draggedApp)){
+            for(int i=0;i<grid.getChildCount();i++){
+                Tile tile=(Tile)grid.getChildAt(i);
+                if(tile.picture.getDrawable()==null)showIcon(tile.picture,tile.item);
+            }
+            return;
+        }
         update(false);
     }
 
@@ -305,48 +278,32 @@ public class AppsPage extends Page implements AppRepo.Listener {
         grid.drag.cancel();
         List<String> ignored=prefs.getHiddenApps();
         List<String> fav=prefs.getFavApps();
-        String query=editing?"":input.getText().toString().trim().toLowerCase(Locale.ROOT);
-        int countHidden=0;
+        String query=input.getText().toString().trim().toLowerCase(Locale.ROOT);
+        LinkedHashMap<String,AppRepo.Entry> apps=ordered();
+        // Stale preferences for uninstalled packages must not leave an empty tab behind.
+        boolean hasHidden=!Collections.disjoint(ignored,apps.keySet());
+        if(!hasHidden&&category==HIDDEN){category=0;first=true;}
+        segments[HIDDEN].setVisibility(hasHidden?VISIBLE:GONE);
         visible.clear();
-        for(AppRepo.Entry item:ordered().values()){
-            boolean excluded=ignored.contains(item.pkg);
-            if(excluded)countHidden++;
-            if(hidden!=excluded)continue;
-            if(!editing){
-                if(category==1&&!fav.contains(item.pkg))continue;
-                if(category==2&&item.system)continue;
-                if(category==3&&!item.system)continue;
-                if(!name(item).toLowerCase(Locale.ROOT).contains(query))continue;
-            }
+        for(AppRepo.Entry item:apps.values()){
+            if(ignored.contains(item.pkg)!=(category==HIDDEN))continue;
+            if(category==1&&!fav.contains(item.pkg))continue;
+            if(category==2&&item.system)continue;
+            if(category==3&&!item.system)continue;
+            if(!name(item).toLowerCase(Locale.ROOT).contains(query))continue;
             visible.add(item);
-        }
-        if(selected!=null){
-            boolean found=false;
-            for(AppRepo.Entry app:visible)if(selected.equals(app.pkg)){found=true;break;}
-            if(!found)selected=null;
         }
         for(int i=0;i<segments.length;i++){
             segments[i].setBackground(button(i==category?ACCENT:0,24));
             segments[i].setSelected(i==category);
             segments[i].setTextColor(i==category?WHITE:MUTED);
         }
-        categories.setVisibility(editing?GONE:VISIBLE);
-        searchBox.setVisibility(editing?GONE:VISIBLE);
-        tools.setVisibility(editing?VISIBLE:GONE);
-        // Avoid a second weighted spacer when the editing tools occupy the entire row.
-        spacer.setVisibility(editing?GONE:VISIBLE);
-        organiseIcon.setPath(editing?IconPaths.CHECK:IconPaths.SLIDERS,24,24,2);
-        organiseText.setText(editing?"完成":"整理");
-        organise.setBackground(button(editing?ACCENT:0x1fffffff,28));
-        hiddenButton.setText(hidden?"返回整理":"已隐藏  "+countHidden);
-        editingHint.setText(hidden?"点按应用恢复显示":selected==null?"长按拖动，或点两个应用交换":"再选一个应用交换位置");
         String msg;
-        if(hidden)msg="没有隐藏的应用";
-        else if(query.length()>0)msg="没有匹配的应用";
-        else if(!editing&&category==1)msg="长按应用，选择「设为常用」";
-        else if(!editing&&category==2)msg="还没有下载应用";
-        else if(!editing&&category==3)msg="没有可显示的系统应用";
-        else msg=countHidden>0?"可在「整理」中恢复隐藏的应用":"没有可打开的应用";
+        if(query.length()>0)msg="没有匹配的应用";
+        else if(category==1)msg="长按应用，选择「设为常用」";
+        else if(category==2)msg="还没有下载应用";
+        else if(category==3)msg="没有可显示的系统应用";
+        else msg=hasHidden?"在「已隐藏」中点按图标恢复应用":"没有可打开的应用";
         empty.setText(msg);
         empty.setVisibility(visible.isEmpty()?VISIBLE:GONE);
         adapter.notifyDataSetChanged();
@@ -355,22 +312,31 @@ public class AppsPage extends Page implements AppRepo.Listener {
 
     private final class DrawerGrid extends GridView {
         private int cols=6,cellHeight=168,iconSize=84;
+        private AppRepo.Entry draggedApp;
         private final AppDrag drag=new AppDrag(this,0){
-            protected void started(int position){
-                if(listener!=null&&position<visible.size())listener.onDrawerDrag(visible.get(position).pkg);
+            @Override protected void started(int position,View tile){
+                if(position>=visible.size())return;
+                draggedApp=visible.get(position);
+                if(listener!=null)listener.onDrawerDrag(draggedApp.pkg);
+                openMenu(draggedApp,tile);
             }
-            protected void stopped(){if(listener!=null)listener.onDrawerDrag(null);}
+            @Override protected void moving(){dismissUninstallOverlay();}
+            @Override protected void stopped(boolean selecting){
+                draggedApp=null;
+                if(!selecting)dismissUninstallOverlay();
+                if(listener!=null)listener.onDrawerDrag(null);
+            }
             protected void drop(int from,int to){
                 ArrayList<String> order=new ArrayList<String>(ordered().keySet());
                 ArrayList<String> subset=new ArrayList<String>();
                 for(AppRepo.Entry app:visible)subset.add(app.pkg);
                 if(AppOrder.moveVisible(order,subset,from,to)){
                     prefs.setAppOrder(order);
-                    selected=null;update(false);
+                    update(false);
                 }
             }
             protected void menu(int index){
-                if(!editing&&index<visible.size())openMenu(visible.get(index));
+                if(index<visible.size())openMenu(visible.get(index),null);
             }
         };
         @Override public boolean dispatchTouchEvent(MotionEvent e){
@@ -445,7 +411,6 @@ public class AppsPage extends Page implements AppRepo.Listener {
     private final class Tile extends FrameLayout {
         private final ImageView picture;
         private final TextView title;
-        private final FrameLayout badge;
         private AppRepo.Entry item;
         Tile(){
             super(AppsPage.this.getContext());
@@ -460,58 +425,31 @@ public class AppsPage extends Page implements AppRepo.Listener {
             title.setPadding(5,0,5,0);
             stack.addView(title,Ui.lpm(-1,31,0,0,12,0,0));
             addView(stack,Ui.flp(-1,-1));
-            badge=Ui.frame(c);
-            badge.setContentDescription("隐藏应用");
-            IconView minus=Ui.icon(c,"M6 12H18",26,WHITE);
-            minus.setBackground(Ui.oval(0xff42566e,0x99ffffff));
-            badge.addView(minus,Ui.flGravity(30,30,Gravity.CENTER));
-            badge.setOnClickListener(new OnClickListener(){
-                public void onClick(View v){if(editing&&!hidden)changeHidden(item,true);}
-            });
-            addView(badge,Ui.flpm(48,48,Gravity.RIGHT|Gravity.TOP,0,1,3,0));
+            setBackground(button(0,24));
             setOnClickListener(new OnClickListener(){
                 public void onClick(View v){
                     closeKeyboard();
-                    if(hidden)changeHidden(item,false);
-                    else if(editing)exchange(item.pkg);
+                    if(category==HIDDEN)changeHidden(item,false);
                     else if(listener!=null)listener.onApp(item.pkg,name(item));
                 }
             });
             setOnLongClickListener(new OnLongClickListener(){
                 public boolean onLongClick(View v){
-                    if(!hidden)grid.drag.begin(v);
+                    if(category!=HIDDEN)grid.drag.begin(v);
                     return true;
                 }
             });
         }
         void bind(AppRepo.Entry entry){
             item=entry;
-            boolean active=entry.pkg.equals(selected);
             // Keep AbsListView's private recycle/attach flags on the first measured tile.
             ViewGroup.LayoutParams lp=getLayoutParams();
             if(lp==null)setLayoutParams(new AbsListView.LayoutParams(-1,grid.cellHeight));
             else if(lp.height!=grid.cellHeight){ lp.height=grid.cellHeight;requestLayout(); }
             picture.setLayoutParams(Ui.lp(grid.iconSize,grid.iconSize));
             title.setText(name(entry));
-            setSelected(active);
-            setBackground(button(active?0x663076cb:0,24));
-            badge.setVisibility(editing&&!hidden?VISIBLE:GONE);
             showIcon(picture,entry);
         }
-    }
-
-    private void exchange(String pkg){
-        if(selected==null){selected=pkg;update(false);return;}
-        if(!selected.equals(pkg)){
-            ArrayList<String> order=new ArrayList<String>(ordered().keySet());
-            int a=order.indexOf(selected),b=order.indexOf(pkg);
-            if(a>=0&&b>=0){
-                order.set(a,pkg);order.set(b,selected);
-                prefs.setAppOrder(order);
-            }
-        }
-        selected=null;
-        update(false);
     }
 
     private void changeHidden(AppRepo.Entry app,boolean hide){
@@ -519,24 +457,28 @@ public class AppsPage extends Page implements AppRepo.Listener {
         if(hide&&!list.contains(app.pkg))list.add(app.pkg);
         if(!hide)list.remove(app.pkg);
         prefs.setHiddenApps(list);
-        selected=null;
         update(false);
         if(listener!=null)listener.onFavChanged();
         if(host!=null)host.toast((hide?"已隐藏 ":"已恢复 ")+name(app));
     }
 
-    public void dismissUninstallOverlay(){
+    private void dismissUninstallOverlay(){
         if(menu!=null)removeView(menu);
         menu=null;menuApp=null;menuIcon=null;
     }
 
-    private void openMenu(final AppRepo.Entry item){
+    private void openMenu(final AppRepo.Entry item,View anchor){
+        // On a stationary release keep the very same card and its hit targets in place.
+        if(menuApp==item&&menu!=null){
+            menu.setBackgroundColor(0x94040b18);
+            return;
+        }
         closeKeyboard();
         dismissUninstallOverlay();
         Context c=getContext();
         menuApp=item;
         menu=Ui.frame(c);
-        menu.setBackgroundColor(0x94040b18);
+        menu.setBackgroundColor(anchor==null?0x94040b18:0x54040b18);
         menu.setOnClickListener(new OnClickListener(){
             public void onClick(View v){dismissUninstallOverlay();}
         });
@@ -575,15 +517,6 @@ public class AppsPage extends Page implements AppRepo.Listener {
                 if(host!=null)host.toast(added?"已设为常用":"已取消常用");
             }
         });
-        addAction(actions,MOVE,"换位",WHITE,new OnClickListener(){
-            public void onClick(View v){
-                setArrangeMode(true);
-                exchange(item.pkg);
-                for(int i=0;i<visible.size();i++)if(item.pkg.equals(visible.get(i).pkg)){
-                    grid.setSelection(i);break;
-                }
-            }
-        });
         addAction(actions,HIDE,"隐藏",WHITE,new OnClickListener(){
             public void onClick(View v){
                 dismissUninstallOverlay();
@@ -603,7 +536,18 @@ public class AppsPage extends Page implements AppRepo.Listener {
             });
         }
         panel.addView(actions,Ui.lpm(-1,106,0,0,21,0,0));
-        menu.addView(panel,Ui.flGravity(item.system?520:664,-2,Gravity.CENTER));
+        int panelWidth=48+actions.getChildCount()*152+(actions.getChildCount()-1)*10;
+        FrameLayout.LayoutParams params=Ui.flGravity(panelWidth,-2,Gravity.CENTER);
+        if(anchor!=null){
+            // Place the card away from the held icon and below the top transfer hint.
+            Rect bounds=new Rect(0,0,anchor.getWidth(),anchor.getHeight());
+            offsetDescendantRectToMyCoords(anchor,bounds);
+            boolean above=bounds.centerY()>(getHeight()+88-22)/2;
+            params.gravity=Gravity.CENTER_HORIZONTAL|(above?Gravity.TOP:Gravity.BOTTOM);
+            params.topMargin=88;
+            params.bottomMargin=22;
+        }
+        menu.addView(panel,params);
         addView(menu,Ui.flp(-1,-1));
         panel.setTranslationY(12);
         panel.animate().translationY(0).setDuration(150).start();
