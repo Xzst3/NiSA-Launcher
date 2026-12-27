@@ -1,6 +1,6 @@
 # NiSA 桌面使用指南
 
-[返回项目首页](../README.md) · [v1.1.30 安装包](https://github.com/Xzst3/NiSA-Launcher/releases/tag/v1.1.30) · [更新日志](https://github.com/Xzst3/NiSA-Launcher/blob/dev/CHANGELOG.md)
+[返回项目首页](../README.md) · [v1.1.37 安装包](https://github.com/Xzst3/NiSA-Launcher/releases/tag/v1.1.37) · [更新日志](https://github.com/Xzst3/NiSA-Launcher/blob/dev/CHANGELOG.md)
 
 ## 切换桌面
 
@@ -15,7 +15,6 @@
 | 切换日夜壁纸 | 进入应用、壁纸或设置页，点顶部太阳或月亮图标。 |
 | 更换极简封面的图片 | 在「设置 → 桌面 → 封面壁纸」选择图片。壁纸可缓慢移动，时间和日期保持固定。 |
 | 收放极简封面的底栏（v1.1.20 起） | 进入封面先显示，默认 6 秒后收起。从底部上滑拉出，在底栏下滑收起。「桌面外观」可关闭自动收起。日常桌面和全景座舱的常用栏始终显示。 |
-| 显示油量和里程 | 在全景座舱轻点车模。车机提供有效数据时才会出现。 |
 
 进入其他应用时，NiSA 的顶栏会随桌面一起隐藏。系统状态栏如何显示由当前应用和车机系统决定。
 
@@ -39,11 +38,15 @@
 
 日常桌面显示月历，全景座舱显示周历。两处共用同一偏好，默认显示日历。长按卡片可以选择天气、日历或设置城市。显示天气时轻点卡片即可刷新。
 
+天气参考 [Aerial Lite](https://github.com/pengchujin/aerial-tv/blob/c952cd9aab1c48b9e92e8a88f87d4a577a677271/lite/src/main/java/app/orchard/tv/lite/Weather.kt)。桌面可见时会为天气卡和极简封面准备数据，即使日常桌面选的是日历。自动模式通过 ipwho.is 估算网络出口所在城市，失败时尝试 ipinfo.io。使用车载流量或手机热点时可能偏到外地，选「天气城市」手动指定即可跳过 IP 定位。
+
+桌面把城市坐标发送给 [Open-Meteo](https://open-meteo.com/) 获取当前天气和三天预报，不把车辆的 GPS 或导航位置发给天气服务。正常每小时更新，失败后从 3 分钟逐步延长到 1 小时。城市名和坐标来自 [GeoNames](https://www.geonames.org/)，[来源和许可](https://github.com/Xzst3/NiSA-Launcher/blob/v1.1.37/launcher/app/src/main/assets/weather/NOTICE.txt)随安装包一同提供。切换城市会清掉旧城市的天气，手选偏好在升级后保留。
+
 离线或没有有效天气时，卡片显示日历。之前选过天气的用户恢复联网后，可以点「显示天气」，也可以点 × 继续用日历。极简封面只在有实时天气或未满 12 小时的有效缓存时显示天气信息。
 
 ## 横屏播放页
 
-如果想在电视上只用播放页，见 [Hoax TV 独立版与遥控器操作](https://github.com/Xzst3/NiSA-Launcher/tree/v1.1.30/hoax-tv)。车机桌面已内置播放页，无需另装。
+如果想在电视上只用播放页，见 [Hoax TV 独立版与遥控器操作](https://github.com/Xzst3/NiSA-Launcher/blob/v1.1.37/hoax-tv/README.md)。车机桌面已内置播放页，无需另装。
 
 在极简封面长按底栏以外的任意位置进入播放页。从 v1.1.20 起，播放页始终全屏，没有底栏。长按任意位置、点左上角的向下箭头或按返回键均可回到封面。长按封面底栏里的应用仍可整理图标。
 
@@ -59,22 +62,28 @@
 | 全屏频谱 | 白色音柱和屏幕下沿的宽幅频谱。 |
 | 星尘光影 | 默认样式。背景星尘随频段起伏，避开专辑封面。轻触不产生额外粒子。 |
 
-点专辑图打开播放器，左右滑动切歌。Poweramp 和已连接的原车 USB 可拖动进度条。蓝牙只显示估算位置。长按播放键、进度条或封面都会返回，松手时不会顺带执行该控件的操作。
+点专辑图打开播放器，左右滑动切歌。Poweramp 支持拖动进度条。长按播放键、进度条或封面都会返回，松手时不会顺带执行该控件的操作。
 
 ## 音乐卡片
+
+从车机版 v1.1.34 起，收到 Poweramp 模式信息后，日常桌面、全景座舱、封面底栏和横屏播放页都在播放键组两端显示模式图标。**左侧循环，右侧随机**。点一下切换一次，顺序由 Poweramp 决定。播放器返回新状态后，屏幕上方短暂显示模式名称，例如「单曲循环」或「列表内歌曲随机」。
+
+优先读取 Poweramp 经典皮肤图标，资源缺失或尺寸不足时使用矢量图形。未收到完整的 Poweramp 模式时保留上一首、播放与暂停、下一首三个按键。
 
 | 操作 | 效果 |
 | --- | --- |
 | 轻点封面或歌名 | 打开上次识别到的播放器，或此前指定的应用。 |
-| 长按封面或歌名 | 选择 Poweramp、蓝牙音乐或「其他应用」。选「跟随上次播放」可恢复自动选择。 |
-| 在卡片内左滑或右滑 | 左滑下一首，右滑上一首。播放键和手势控制当前音源。 |
+| 长按封面或歌名 | 选择 Poweramp 或指定其他已安装的应用，包括有启动入口的蓝牙音乐。选「跟随上次播放」可恢复自动选择。 |
+| 在卡片内左滑或右滑 | 左滑下一首，右滑上一首。播放键和手势控制已接入的音源。指定启动应用只改变跳转目标。 |
 | 拖动进度条 | 对支持跳转的音源调整播放位置。拖动中途换歌，松手不会跳到上一首的位置。 |
 
 ### Poweramp 封面和续播
 
-[Poweramp 适配代码](https://github.com/Xzst3/NiSA-Launcher/blob/v1.1.30/launcher/app/src/main/java/io/github/ybshayu/ns/data/PowerampClient.java) 通过[播放器公开接口](https://github.com/maxmpz/powerampapi/tree/master/poweramp_api_lib) 接收歌曲信息。雷电中使用 Poweramp build 709 验证。
+[Poweramp 适配代码](https://github.com/Xzst3/NiSA-Launcher/blob/v1.1.37/launcher/app/src/main/java/io/github/ybshayu/ns/data/PowerampClient.java) 通过[播放器公开接口](https://github.com/maxmpz/powerampapi/tree/master/poweramp_api_lib) 接收歌曲信息。雷电中使用 Poweramp build 709 验证。
 
-- 暂停后保留曲名、封面和进度。再次播放从原处继续，暂停时切到另一首则清空进度。
+- 重新打开桌面时先显示已知曲目和位置。收到 Poweramp 实时播放状态或确认进度持续前进后，播放条才开始走动。看到封面不代表正在播放。
+- 暂停后保留曲名、封面和进度。再次播放从原处继续，暂停时切到另一首则清空旧进度。
+- 实测 709 的 `TRACK_CHANGED.pos` 使用毫秒，`TPOS_SYNC.pos` 使用整秒。两端根据消息类型换算，暂停时保留同一首歌已确认的进度。正在播放时以本机单调时钟推进，收到进度消息后校准。播放器只返回整秒时，时间显示可能相差约一秒。
 - 封面和曲目可以分开发送。同一专辑或文件夹内可以共用封面，收到新图时更新。播放器明确返回无图时显示默认插画。
 - Android 4.x 上连续两次确认播放器进程已退出后清空会话。系统限制进程可见性时，桌面可能继续显示上次的信息。
 
@@ -86,20 +95,30 @@
 
 ## 车速从哪里来
 
-[车速逻辑](https://github.com/Xzst3/NiSA-Launcher/blob/v1.1.30/launcher/app/src/main/java/io/github/ybshayu/ns/data/SpeedTrend.java) 优先使用车辆服务和诊断数据，缺少有效数据时尝试 GPS 或导航广播。连续 2.6 秒没有新样本时显示 `--`。两侧拖尾只反映速度变化，不能用于判断刹车踏板或动能回收状态。
+[车速逻辑](https://github.com/Xzst3/NiSA-Launcher/blob/v1.1.37/launcher/app/src/main/java/io/github/ybshayu/ns/data/SpeedTrend.java) 当前优先使用系统 GPS，然后尝试高德的实时速度。道路限速不参与测速。连续 2.6 秒没有新样本时显示 `--`。两侧拖尾只反映速度变化，不能用于判断刹车踏板或动能回收状态。
 
-不同年份、改装主机和原车服务可能提供不同数据。即使车型和 Android 版本相同，也需要分别验证车辆信号、蓝牙、USB 和收音机。
+如果高德车机版发出 `AUTONAVI_STANDARD_BROADCAST_SEND` 的 `10001` 引导消息，[桌面接收端](https://github.com/Xzst3/NiSA-Launcher/blob/v1.1.37/launcher/app/src/main/java/io/github/ybshayu/ns/recv/ANaviReceiver.java)会分开读取实时速度和道路限速。当前路名、下一条路、转向、剩余里程和时间依赖实际广播字段。车速有可用数据时显示在日常和全景页面。当前桌面没有绘制导航路线，也不读取高德应用内的完整路线坐标。
+
+在「设置 → 系统自检 → 车速来源」可以查看最近有效的来源。已移除 HSAE NTDA3 的车辆、诊断和音源服务。当前版本不显示油量和总里程，不读取原车灯光，也没有原车蓝牙、USB 和收音机的专用播放控制。[查看接口适配说明](vehicle-adapter.md)。车速显示仅供参考，请以原车仪表为准。
+
+日夜模式仍可手动或按时间切换。系统蓝牙连接状态与音乐信息分开读取，蓝牙已连接并不代表桌面能收到歌名和封面。
 
 ## 构建与测试
 
 在 Windows 上安装 JDK 17、Android SDK Platform 19 和 Build Tools 30.0.3，将 `JAVA_HOME` 和 `ANDROID_SDK` 分别指向 JDK 和 SDK 根目录。开发请用 [dev](https://github.com/Xzst3/NiSA-Launcher/tree/dev)，复现已发布版本请用对应标签。
 
 ```cmd
-git clone --branch v1.1.30 --depth 1 https://github.com/Xzst3/NiSA-Launcher.git
+git clone --branch v1.1.37 --depth 1 https://github.com/Xzst3/NiSA-Launcher.git
 cd NiSA-Launcher
 build.cmd
 ```
 
 构建脚本直接调用 SDK 工具，安装包输出到 `launcher\build\out\`。首次构建会在 `launcher\keystore\` 生成本地调试签名。请妥善保留密钥，覆盖安装需要相同签名。脚本默认保留已有的版本化安装包。
 
-[本版测试目录](https://github.com/Xzst3/NiSA-Launcher/tree/v1.1.30/launcher/app/src/test/java/io/github/ybshayu/ns) 包含横屏布局、应用排序、日历与天气、频谱、封面律动、暂停收尾、播放页手势与布局、切歌进度、播放器选择和车速测试。可用主机 JDK 运行，无需连接车辆。
+在 `dev` 或 `v1.1.37` 的项目根目录运行以下命令，可以一次验证[桌面](https://github.com/Xzst3/NiSA-Launcher/tree/v1.1.37/launcher/app/src/test/java/io/github/ybshayu/ns)和[电视播放页](https://github.com/Xzst3/NiSA-Launcher/tree/v1.1.37/hoax-tv/tests)的逻辑。只需 JDK 17，无需连接设备，也不会播放音乐。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\test_local.ps1
+```
+
+检查覆盖横屏布局、手势、应用排序、车速、消息合并、图片采样、磨砂像素、音频进度、频谱与封面动效。固件接口、实际音频输出和触控响应仍需在对应设备上单独验证。
