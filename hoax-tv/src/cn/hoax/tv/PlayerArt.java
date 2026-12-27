@@ -59,23 +59,9 @@ final class PlayerArt {
     }
     static void blur(Bitmap b,int radius){
         int w=b.getWidth(),h=b.getHeight();
-        int[] a=new int[w*h],tmp=new int[w*h];
-        b.getPixels(a,0,w,0,0,w,h);
-        for(int n=0;n<3;n++){pass(a,tmp,w,h,1,w,radius);pass(tmp,a,h,w,w,1,radius);}
-        b.setPixels(a,0,w,0,0,w,h);
-    }
-    private static void pass(int[] in,int[] out,int n,int rows,int step,int pitch,int radius){
-        int width=radius*2+1;
-        for(int y=0;y<rows;y++){
-            int base=y*pitch,r=0,g=0,b=0;
-            for(int i=-radius;i<=radius;i++){
-                int v=in[base+Math.max(0,i)*step];r+=(v>>16)&255;g+=(v>>8)&255;b+=v&255;
-            }
-            for(int i=0;i<n;i++){
-                out[base+i*step]=0xff000000|((r/width)<<16)|((g/width)<<8)|(b/width);
-                int a=in[base+Math.min(n-1,i+radius+1)*step],d=in[base+Math.max(0,i-radius)*step];
-                r+=((a>>16)&255)-((d>>16)&255);g+=((a>>8)&255)-((d>>8)&255);b+=(a&255)-(d&255);
-            }
-        }
+        int[] pixels=new int[w*h];
+        b.getPixels(pixels,0,w,0,0,w,h);
+        BoxBlur.apply(pixels,w,h,radius);
+        b.setPixels(pixels,0,w,0,0,w,h);
     }
 }

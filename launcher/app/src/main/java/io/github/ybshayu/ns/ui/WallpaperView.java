@@ -13,12 +13,6 @@ import android.view.View;
 /** Shared center-cropped wallpaper surface for builtin and imported pictures. */
 public class WallpaperView extends View {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private boolean dynamicWallpaper;
-
-    public boolean isDynamic() { return dynamicWallpaper; }
-
-    public void setDynamic(boolean dynamic) { dynamicWallpaper = dynamic; }
-
     private Bitmap custom;
     /**
      * v2.7.4：顶栏补黑强度（0~1）。壁纸顶部太亮时由 {@code HomeActivity} 算出来，
@@ -33,12 +27,9 @@ public class WallpaperView extends View {
     }
 
     public void setCustom(Bitmap b) {
+        if (custom == b) return;
         custom = b;
         invalidate();
-    }
-
-    public boolean isCustom() {
-        return custom != null;
     }
 
     /**
@@ -57,27 +48,29 @@ public class WallpaperView extends View {
         if (a > 0.6f) a = 0.6f;
         if (Math.abs(a - topScrim) < 0.005f) return;
         topScrim = a;
+        updateGradient(getHeight());
         invalidate();
     }
 
-    @Override
-    protected void onDraw(Canvas canvas) {
+    @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) {
+        updateGradient(h);
+    }
+
+    private void updateGradient(int height) {
+        if (topScrim <= .015f || height <= 0) {
+            scrimP.setShader(null);
+            return;
+        }
+        int dark=Color.argb(Math.round(255*topScrim),0,0,0);
+        scrimP.setShader(new LinearGradient(0,0,0,height*96f/720f,
+                new int[]{dark,dark,Color.TRANSPARENT},new float[]{0f,.62f,1f},Shader.TileMode.CLAMP));
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
         int w = getWidth(), h = getHeight();
         if (custom != null && !custom.isRecycled()) drawCustom(canvas, w, h);
         else canvas.drawColor(0xff172945);
-        if (topScrim > 0.015f && w > 0 && h > 0) {
-            /* 顶部 96 设计 px 内保持满强度（顶栏 0~60 + 呼吸位），之后渐隐到 0。
-             * 渐变收尾是为了不留一条硬边（v2.6.x 试过硬切，画面上能看到横线）。 */
-            float bandH = h * 96f / 720f;
-            int full = Math.round(255 * topScrim);
-            scrimP.setShader(new LinearGradient(0, 0, 0, bandH,
-                    new int[]{Color.argb(full, 0, 0, 0), Color.argb(full, 0, 0, 0),
-                            Color.argb(0, 0, 0, 0)},
-                    new float[]{0f, 0.62f, 1f},
-                    Shader.TileMode.CLAMP));
-            canvas.drawRect(0, 0, w, bandH, scrimP);
-            scrimP.setShader(null);
-        }
+        if (scrimP.getShader()!=null) canvas.drawRect(0,0,w,h*96f/720f,scrimP);
     }
 
     private void drawScrim(Canvas c, int w, int h, float alpha) {

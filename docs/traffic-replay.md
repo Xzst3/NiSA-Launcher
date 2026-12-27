@@ -1,4 +1,6 @@
-# 手机导航模拟预览
+# 导航协议回放与历史预览
+
+> 当前只有用 `tools/build_apk.py` 加 `--preview --preview-suffix trafficpreview` 构建的专用包会编译回放代码。下文中的车道及灯条布局属于旧版界面，当前回放仅供核对协议字段和日志。正式桌面不包含回放入口或场景数据。
 
 仅安装包 `io.github.ybshayu.ns.trafficpreview` 提供此功能，应用名称为 **NiSA 红绿灯预览**。原桌面与其他预览包不显示模拟入口，不启动模拟，也不改变默认桌面。
 

@@ -37,7 +37,6 @@ final class ControlSheet extends FrameLayout {
     private final boolean[] targets=new boolean[2];
     private final Context ctx;
     private int mode;
-    private float down;
     private final Runnable timeout=new Runnable(){public void run(){refresh();}};
 
     ControlSheet(Context c, HomeScreen home, Prefs prefs,SharedPreferences store){
@@ -194,7 +193,7 @@ final class ControlSheet extends FrameLayout {
         if(light!=home.light())render();
         if(mode!=CONNECTIONS)return;
         for(int i=0;i<2;i++){
-            boolean connected=i==1&&(hub.conn.phoneConnected||hub.isBtMusicConnected());
+            boolean connected=i==1&&hub.conn.phoneConnected;
             boolean on=i==0?hub.conn.wifi:(hub.conn.bluetooth||connected);
             if(on==targets[i]||SystemClock.elapsedRealtime()>=pending[i])pending[i]=0;
             switches[i].check(on);

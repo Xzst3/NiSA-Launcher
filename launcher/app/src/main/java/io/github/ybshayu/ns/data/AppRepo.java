@@ -6,17 +6,17 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.util.LruCache;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -24,325 +24,255 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 
-/**
- * 应用仓库：PackageManager 动态查询 + 安装/卸载广播实时同步。
- *
- * 不硬编码应用清单，装了什么就显示什么；
- * 规范 §12 的 17 个应用只用来决定**排序与图标语义**，不是白名单。
- */
+/** PackageManager work runs on one loader. Only the main thread publishes lists or touches views. */
 public final class AppRepo {
-
-    /** 一个可启动的应用。 */
     public static final class Entry {
-        public final String label;
-        public final String pkg;
-        public final String desc;     // 规范 §12 的描述；未收录的应用为 ""
-        public final String iconPath; // 规范 §12 的线条图标；未收录为 null
-        /** 应用页分类用：系统预装 = PackageManager 的 FLAG_SYSTEM（商店更新过仍是 true）。 */
+        public final String label, pkg;
         public final boolean system;
+        private final ResolveInfo info;
+        private final int order;
 
-        Entry(String label, String pkg, String desc, String iconPath, boolean system) {
-            this.label = label;
-            this.pkg = pkg;
-            this.desc = desc;
-            this.iconPath = iconPath;
-            this.system = system;
-        }
-
-        /** 是否是我们认识的核心应用（有规范 §12 的图标与描述）。 */
-        public boolean known() {
-            return iconPath != null;
+        Entry(ResolveInfo info, PackageManager pm) {
+            this.info = info;
+            pkg = info.activityInfo.packageName;
+            order = Apps.orderOf(pkg);
+            String name = Apps.labelAt(order);
+            if (name.length() == 0) {
+                try {
+                    CharSequence value = info.loadLabel(pm);
+                    if (value != null) name = value.toString();
+                } catch (RuntimeException removed) { /* Package changed during scan. */ }
+            }
+            label = name.length() == 0 ? "未命名应用" : name;
+            system = info.activityInfo.applicationInfo != null
+                    && (info.activityInfo.applicationInfo.flags
+                        & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
         }
     }
 
     public interface Listener {
         void onAppsChanged();
+        void onIconsChanged();
     }
-
-    /**
-     * 图标缓存。车机 Dalvik 堆上限只有 384MB，一次把几十上百个应用图标
-     * 全 loadIcon 出来在实车上有 OOM 和卡顿风险，所以：
-     * 查询只拿清单，图标按需后台加载 + LRU 限量。
-     * 容量必须大于应用总数——小于的话，加载完后面的会把前面的挤掉，
-     * 而列表从头显示，前几个就永远是占位符（60 时就踩过这个坑）。
-     */
-    private static final int ICON_CACHE_MAX = 200;
-    private static final LruCache<String, Drawable> ICON_CACHE =
-            new LruCache<String, Drawable>(ICON_CACHE_MAX);
 
     private final Context ctx;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final List<Entry> apps = new ArrayList<Entry>();
+    private List<Entry> apps = Collections.emptyList();
     private final List<Listener> listeners = new ArrayList<Listener>();
-    private final Set<String> iconRequested = Collections.synchronizedSet(new HashSet<String>());
-    private final ExecutorService iconPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
-        public Thread newThread(Runnable r) {
-            Thread t = new Thread(r, "app-icon");
-            t.setDaemon(true);
-            return t;
-        }
-    });
-    private boolean iconNotifyPending;
-    private final Runnable iconNotify = new Runnable() {
+    private final Set<String> requested = new HashSet<String>();
+    private ExecutorService loader;
+    private volatile int generation;
+    private int published = -1;
+    private boolean loaded, iconNoticePosted;
+    private int pendingIconBytes;
+
+    // Size by actual bytes. Never recycle an evicted bitmap: a visible tile may still own it.
+    private final LruCache<String, Bitmap> icons = new LruCache<String, Bitmap>(
+            (int)Math.min(8L << 20, Math.max(1L << 20, Runtime.getRuntime().maxMemory()/16))) {
+        @Override protected int sizeOf(String key, Bitmap image) { return image.getByteCount(); }
+    };
+    private final Runnable iconNotice = new Runnable() {
         public void run() {
-            iconNotifyPending = false;
-            notifyChanged();
+            iconNoticePosted = false;
+            pendingIconBytes = 0;
+            for (Listener listener : new ArrayList<Listener>(listeners)) listener.onIconsChanged();
         }
     };
-    private BroadcastReceiver pkgWatcher;
-    private boolean started;
+    private final BroadcastReceiver pkgWatcher = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (loader == null || intent == null || intent.getData() == null) return;
+            String pkg = intent.getData().getSchemeSpecificPart();
+            if (pkg == null || ctx.getPackageName().equals(pkg)) return;
+            icons.remove(pkg);
+            // An upgrade broadcasts REMOVED, ADDED and REPLACED for the same app.
+            // Ignore the interim removal so pins and gestures survive the upgrade.
+            if (Intent.ACTION_PACKAGE_REMOVED.equals(intent.getAction())
+                    && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return;
+            generation++;
+            main.removeCallbacks(scan);
+            main.postDelayed(scan, 120);
+        }
+    };
 
-    public AppRepo(Context c) {
-        ctx = c.getApplicationContext();
-    }
-
-    /* ---------- 生命周期 ---------- */
+    public AppRepo(Context context) { ctx = context.getApplicationContext(); }
 
     public void start() {
-        if (started) return;
-        started = true;
-        pkgWatcher = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                String a = intent.getAction();
-                if (Intent.ACTION_PACKAGE_ADDED.equals(a)
-                        || Intent.ACTION_PACKAGE_REMOVED.equals(a)
-                        || Intent.ACTION_PACKAGE_REPLACED.equals(a)) {
-                    main.post(new Runnable() {
-                        public void run() {
-                            reload();
-                            notifyChanged();
-                        }
-                    });
-                }
+        if (loader != null) return;
+        loader = Executors.newSingleThreadExecutor(new ThreadFactory() {
+            public Thread newThread(final Runnable task) {
+                return new Thread("NiSA-apps") {
+                    public void run() {
+                        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); }
+                        catch (SecurityException ignored) {}
+                        task.run();
+                    }
+                };
             }
-        };
+        });
         IntentFilter f = new IntentFilter();
         f.addAction(Intent.ACTION_PACKAGE_ADDED);
         f.addAction(Intent.ACTION_PACKAGE_REPLACED);
         f.addAction(Intent.ACTION_PACKAGE_REMOVED);
-        f.addDataScheme("package");   // 不加这个收不到这三个广播
-        try {
-            ctx.registerReceiver(pkgWatcher, f);
-        } catch (Throwable ignored) {
-        }
-        reload();
+        f.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        f.addDataScheme("package");
+        try { ctx.registerReceiver(pkgWatcher, f); }
+        catch (RuntimeException unavailable) { /* Initial list still works. */ }
+        scan.run();
     }
 
     public void stop() {
-        if (!started) return;
-        started = false;
-        try {
-            if (pkgWatcher != null) ctx.unregisterReceiver(pkgWatcher);
-        } catch (Throwable ignored) {
+        if (loader == null) return;
+        generation++;
+        try { ctx.unregisterReceiver(pkgWatcher); } catch (IllegalArgumentException ignored) {}
+        loader.shutdownNow();
+        loader = null;
+        main.removeCallbacksAndMessages(null);
+        requested.clear();
+        listeners.clear();
+        icons.evictAll();
+        apps = Collections.emptyList();
+        loaded = iconNoticePosted = false;
+        pendingIconBytes = 0;
+    }
+
+    public void trimMemory(int level) {
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+                || level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            icons.evictAll();
         }
-        pkgWatcher = null;
     }
 
     public void addListener(Listener l) {
         if (l != null && !listeners.contains(l)) listeners.add(l);
     }
+    public void removeListener(Listener l) { listeners.remove(l); }
+    public List<Entry> apps() { return apps; }
+    public boolean loaded() { return loaded; }
 
-    public void removeListener(Listener l) {
-        listeners.remove(l);
-    }
-
-    private void notifyChanged() {
-        for (Listener l : new ArrayList<Listener>(listeners)) {
-            try {
-                l.onAppsChanged();
-            } catch (Throwable ignored) {
-            }
+    private final Runnable scan = new Runnable() {
+        public void run() {
+            final int token = generation;
+            requested.clear();
+            loader.execute(new Runnable() {
+                public void run() {
+                    if (token != generation) return;
+                    final List<Entry> result = query();
+                    if (token != generation) return;
+                    main.post(new Runnable() {
+                        public void run() {
+                            if (token != generation || loader == null) return;
+                            if (result != null) apps = Collections.unmodifiableList(result);
+                            published = token;
+                            loaded = true;
+                            for (Listener listener : new ArrayList<Listener>(listeners)) listener.onAppsChanged();
+                        }
+                    });
+                }
+            });
         }
-    }
+    };
 
-    /* ---------- 查询 ---------- */
-
-    public List<Entry> apps() {
-        return apps;
-    }
-
-    /** 重新查询 PackageManager 并重建列表。 */
-    public void reload() {
-        List<Entry> out = new ArrayList<Entry>();
+    private List<Entry> query() {
+        Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        PackageManager pm = ctx.getPackageManager();
+        List<Entry> result = new ArrayList<Entry>();
         try {
-            Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
-            mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
-            PackageManager pm = ctx.getPackageManager();
-            List<ResolveInfo> ris = pm.queryIntentActivities(mainIntent, 0);
-            for (ResolveInfo ri : ris) {
+            List<ResolveInfo> matches = pm.queryIntentActivities(intent, 0);
+            if (matches == null) return null;
+            for (ResolveInfo ri : matches) {
+                if (ri == null || ri.activityInfo == null) continue;
                 String pkg = ri.activityInfo.packageName;
-                if (pkg == null) continue;
-                if (pkg.equals(ctx.getPackageName())) continue;   // 排除桌面自己
-                String label = String.valueOf(ri.loadLabel(pm));
-                Apps.App meta = Apps.byPkg(pkg);
-                boolean sys = ri.activityInfo != null
-                        && ri.activityInfo.applicationInfo != null
-                        && (ri.activityInfo.applicationInfo.flags
-                            & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
-                Entry e = new Entry(
-                        meta != null && meta.name.length() > 0 ? meta.name : label,
-                        pkg,
-                        meta != null ? meta.desc : "",
-                        meta != null ? meta.icon : null,
-                        sys);
-                out.add(e);
+                if (pkg == null || pkg.equals(ctx.getPackageName())) continue;
+                result.add(new Entry(ri, pm));
             }
-        } catch (Throwable ignored) {
+        } catch (RuntimeException unavailable) {
+            return null; // Keep the last complete list on a transient PackageManager failure.
         }
-
-        sort(out);
-        synchronized (apps) {
-            apps.clear();
-            apps.addAll(out);
-        }
-    }
-
-    /** 规范 §12 的 17 个应用排在前面（按规范顺序），其余按名称排。 */
-    private static void sort(List<Entry> list) {
-        Collections.sort(list, new Comparator<Entry>() {
+        Collections.sort(result, new Comparator<Entry>() {
             public int compare(Entry a, Entry b) {
-                int ia = Apps.orderOf(a.pkg);
-                int ib = Apps.orderOf(b.pkg);
+                int ia = a.order, ib = b.order;
                 if (ia >= 0 && ib >= 0) return ia - ib;
                 if (ia >= 0) return -1;
                 if (ib >= 0) return 1;
                 return a.label.compareToIgnoreCase(b.label);
             }
         });
+        Set<String> seen = new HashSet<String>();
+        java.util.Iterator<Entry> it = result.iterator();
+        while (it.hasNext()) if (!seen.add(it.next().pkg)) it.remove();
+        return result;
     }
 
-    /* ---------- 图标（按需 + 异步） ---------- */
-
-    /**
-     * 取应用图标。命中缓存直接返回；未命中返回 null 并在后台加载，
-     * 加载完会防抖通知一次（攒够 250ms 再刷，避免 80 个图标刷 80 次界面）。
-     */
-    public Drawable iconOf(Entry e) {
-        if (e == null || e.pkg == null) return null;
-        Drawable d = ICON_CACHE.get(e.pkg);
-        if (d != null) return d;
-        requestIcon(e.pkg);
+    /** Each view needs its own Drawable callback. The underlying pixels are shared. */
+    public Drawable iconOf(final Entry e) {
+        if (e == null || loader == null) return null;
+        Bitmap bitmap = icons.get(e.pkg);
+        if (bitmap != null) {
+            BitmapDrawable icon = new BitmapDrawable(ctx.getResources(), bitmap);
+            icon.setFilterBitmap(true);
+            return icon;
+        }
+        if (generation != published || !requested.add(e.pkg)) return null;
+        final int token = generation;
+        loader.execute(new Runnable() {
+            public void run() {
+                if (token != generation) return;
+                final Bitmap result = loadIcon(e);
+                if (token != generation) return;
+                main.post(new Runnable() {
+                    public void run() {
+                        if (token != generation || loader == null) return;
+                        requested.remove(e.pkg);
+                        if (result == null) return;
+                        icons.put(e.pkg, result);
+                        // On small heaps a burst can fill the LRU before the 80 ms batch
+                        // fires. Let visible views take ownership before eviction.
+                        pendingIconBytes += result.getByteCount();
+                        if (pendingIconBytes >= icons.maxSize() / 2) {
+                            main.removeCallbacks(iconNotice);
+                            iconNotice.run();
+                        } else if (!iconNoticePosted) {
+                            iconNoticePosted = true;
+                            main.postDelayed(iconNotice, 80);
+                        }
+                    }
+                });
+            }
+        });
         return null;
     }
 
-    private void requestIcon(final String pkg) {
-        if (!iconRequested.add(pkg)) return;
-        iconPool.execute(new Runnable() {
-            public void run() {
-                Drawable d = null;
-                try {
-                    PackageManager pm = ctx.getPackageManager();
-                    Intent i = pm.getLaunchIntentForPackage(pkg);
-                    if (i != null) {
-                        ResolveInfo ri = pm.resolveActivity(i, 0);
-                        if (ri != null) {
-                            // Request a sharper app-owned asset when the system density is low.
-                            // Cap the size on old head units with limited icon-cache memory.
-                            int id = ri.getIconResource();
-                            if (id != 0 && ri.activityInfo != null) {
-                                try {
-                                    android.content.res.Resources res = pm.getResourcesForApplication(
-                                            ri.activityInfo.applicationInfo);
-                                    int dpi = ctx.getResources().getDisplayMetrics().densityDpi;
-                                    d = res.getDrawableForDensity(id, Math.max(320, Math.min(dpi,480)));
-                                } catch (Exception ignored) { }
-                            }
-                            if (d == null) d = ri.loadIcon(pm);
-                        }
-                    }
-                    if (d == null) d = pm.getApplicationIcon(pkg);
-                } catch (Throwable ignored) {
-                }
-                boolean loaded = d != null;
-                if (loaded) ICON_CACHE.put(pkg, d);
-                /* v1.9.30：加载结束后一定要从“请求中”集合移除。
-                 * 原来成功时不移除，图标一旦被 LRU 淘汰，iconOf 再也不会重新请求，
-                 * 该应用就会永久显示占位图。失败时不发通知，避免“失败→重建→再请求”
-                 * 的无限循环；UI 侧还有有限次重试。 */
-                iconRequested.remove(pkg);
-                if (loaded) {
-                    main.post(new Runnable() {
-                        public void run() {
-                            scheduleIconNotify();
-                        }
-                    });
-                }
-            }
-        });
-    }
-
-    private void scheduleIconNotify() {
-        if (iconNotifyPending) return;
-        iconNotifyPending = true;
-        main.postDelayed(iconNotify, 250);
-    }
-
-    /* ---------- 卸载 ---------- */
-
-    /**
-     * 静默卸载：先试 root（`su -c pm uninstall`），4 秒超时。
-     * 返回 true 表示确实卸载成功；false 表示没 root 或失败，调用方应降级到系统卸载页。
-     */
-    public static boolean uninstallSilently(Context c, String pkg) {
-        Process p = null;
+    private Bitmap loadIcon(Entry e) {
         try {
-            p = Runtime.getRuntime().exec(new String[]{"su", "-c", "pm uninstall " + pkg});
-            // 必须排空输出流，否则子进程可能阻塞
-            final java.io.InputStream is = p.getInputStream();
-            final byte[] buf = new byte[512];
-            Thread drain = new Thread(new Runnable() {
-                public void run() {
-                    try {
-                        while (is.read(buf) >= 0) { /* 丢弃 */ }
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }, "pm-drain");
-            drain.setDaemon(true);
-            drain.start();
-
-            long deadline = SystemClock.uptimeMillis() + 4000;
-            Integer exit = null;
-            while (SystemClock.uptimeMillis() < deadline) {
+            PackageManager pm = ctx.getPackageManager();
+            Drawable icon = null;
+            int id = e.info.getIconResource();
+            if (id != 0 && e.info.activityInfo.applicationInfo != null) {
                 try {
-                    exit = p.exitValue();
-                    break;
-                } catch (IllegalThreadStateException stillRunning) {
-                    try {
-                        Thread.sleep(100);
-                    } catch (InterruptedException ie) {
-                        break;
-                    }
-                }
+                    int dpi = ctx.getResources().getDisplayMetrics().densityDpi;
+                    icon = pm.getResourcesForApplication(e.info.activityInfo.applicationInfo)
+                            .getDrawableForDensity(id, Math.max(320, Math.min(dpi, 480)));
+                } catch (Exception missing) { /* Try the package fallback. */ }
             }
-            if (exit == null) {
-                p.destroy();
-                return false;
+            if (icon == null) icon = e.info.loadIcon(pm);
+            if (icon == null) return null;
+            if (icon instanceof BitmapDrawable) {
+                Bitmap b = ((BitmapDrawable) icon).getBitmap();
+                if (b != null && !b.isRecycled() && b.getWidth() <= 160 && b.getHeight() <= 160) return b;
             }
-            return exit == 0 && isGone(c, pkg);
-        } catch (Throwable t) {
-            if (p != null) {
-                try {
-                    p.destroy();
-                } catch (Throwable ignored) {
-                }
-            }
-            return false;
-        }
+            int w = Math.max(1, icon.getIntrinsicWidth()), h = Math.max(1, icon.getIntrinsicHeight());
+            float scale = 160f / Math.max(w,h);
+            Bitmap b = Bitmap.createBitmap(Math.max(1, Math.round(w*scale)),
+                    Math.max(1, Math.round(h*scale)), Bitmap.Config.ARGB_8888);
+            icon.setBounds(0, 0, b.getWidth(), b.getHeight());
+            icon.setFilterBitmap(true);
+            icon.draw(new Canvas(b));
+            return b;
+        } catch (RuntimeException removed) { return null; }
+        catch (OutOfMemoryError constrained) { return null; }
     }
 
-    /** 包是否真的没了（卸载成功的第二道确认）。 */
-    public static boolean isGone(Context c, String pkg) {
-        try {
-            c.getPackageManager().getPackageInfo(pkg, 0);
-            return false;
-        } catch (Throwable t) {
-            return true;
-        }
-    }
-
-    /** 降级路径：拉起系统卸载确认页。 */
+    /** Android owns the uninstall confirmation dialog. */
     public static void openSystemUninstaller(Context c, String pkg) {
         Intent it = new Intent(Intent.ACTION_DELETE, android.net.Uri.parse("package:" + pkg));
         it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -361,13 +291,5 @@ public final class AppRepo {
         } catch (Throwable t) {
             return false;
         }
-    }
-
-    /** 供 U 盘/壁纸等复用：判断某个文件是否在可移动存储上。 */
-    public static boolean onRemovable(String path) {
-        if (path == null) return false;
-        if (path.startsWith("/sdcard/") || path.startsWith("/storage/emulated/")) return false;
-        File f = new File(path);
-        return f.exists();
     }
 }

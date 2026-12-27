@@ -10,6 +10,7 @@ import java.util.concurrent.Executors;
 /** One reduced wallpaper per composition. All panels sample it in screen coordinates. */
 final class GlassLayer extends View {
     private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
     private final CockpitLayout layout;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final GlassSurface car=new GlassSurface(this), audio=new GlassSurface(this),
@@ -22,7 +23,7 @@ final class GlassLayer extends View {
     }
     Shader frost(){return playerBackground!=null?playerBackground:frost;}
     boolean light(){return light;}
-    private Bitmap image, custom;
+    private Bitmap image, custom, drawerImage;
     private final CoverPhoto cover;
     private Shader frost;
     private android.widget.ImageView drawer;
@@ -47,6 +48,7 @@ final class GlassLayer extends View {
         drawer=new android.widget.ImageView(getContext());
         drawer.setScaleType(android.widget.ImageView.ScaleType.FIT_XY);
         drawer.setColorFilter(0xac08152b, PorterDuff.Mode.SRC_OVER);
+        drawer.setImageBitmap(drawerImage);
         apps.addView(drawer,0,new android.widget.FrameLayout.LayoutParams(-1,-1));
     }
     private String name, loaded;
@@ -54,6 +56,7 @@ final class GlassLayer extends View {
     private volatile int generation;
     private boolean light;
     private float dockAmount=1;
+    private final Shader topShade=new LinearGradient(0,0,0,125,0x75051023,0x00051023,Shader.TileMode.CLAMP);
     private Shader coverShade;
     void dockAmount(float amount){
         if(dockAmount!=amount){dockAmount=amount;invalidate();}
@@ -65,7 +68,7 @@ final class GlassLayer extends View {
     GlassLayer(Context c, CockpitLayout layout, CoverPhoto cover) { super(c); this.layout=layout;this.cover=cover; }
 
     void set(int page, boolean light, String name, Bitmap custom, View underlay, int revision){
-        this.page=page;this.light=light;this.name=name;
+        this.page=page;this.light=light;this.name=name; // The two driving layouts share one blur.
         this.custom=custom;this.underlay=underlay;this.revision=revision;
         prepare();invalidate();
     }
@@ -73,7 +76,23 @@ final class GlassLayer extends View {
         coverShade=new LinearGradient(0,0,0,Math.max(1,h),0x0007162d,0x4d020914,Shader.TileMode.CLAMP);
         prepare();
     }
-    protected void onDetachedFromWindow(){generation++;removeCallbacks(updateFrost);cacheKey=null;super.onDetachedFromWindow();}
+    void releaseIdleTiles(boolean hidden){
+        if(hidden||page==2){
+            car.release();
+            audio.release();
+            weather.release();
+        }
+        if(hidden||page==2&&dockAmount<=0)dock.release();
+        controls.release();
+    }
+    protected void onDetachedFromWindow(){
+        generation++;
+        removeCallbacks(updateFrost);
+        main.removeCallbacksAndMessages(null);
+        cacheKey=null;
+        releaseIdleTiles(true);
+        super.onDetachedFromWindow();
+    }
     protected void onAttachedToWindow(){super.onAttachedToWindow();prepare();}
     private void prepare(){
         final int w=getWidth(),h=getHeight();
@@ -88,8 +107,13 @@ final class GlassLayer extends View {
         final int smallH=Math.max(60,Math.round(320f*h/w));
         final Bitmap snapshot;
         if(underlay!=null&&custom==null&&requested.isEmpty()){
-            snapshot=Bitmap.createBitmap(320,smallH,Bitmap.Config.ARGB_8888);
-            Canvas c=new Canvas(snapshot);c.scale(320f/w,smallH/(float)h);underlay.draw(c);
+            try{
+                snapshot=Bitmap.createBitmap(320,smallH,Bitmap.Config.ARGB_8888);
+                Canvas c=new Canvas(snapshot);c.scale(320f/w,smallH/(float)h);underlay.draw(c);
+            }catch(OutOfMemoryError low){
+                cacheKey=null;
+                return;
+            }
         }else snapshot=null;
         final Bitmap input=custom!=null?custom:requested.equals(loaded)?image:null;
         if(!requested.equals(loaded)||requested.isEmpty()){
@@ -103,12 +127,7 @@ final class GlassLayer extends View {
             try{
                 if(decoded==null&&!requested.isEmpty()){
                     if(requested.startsWith("/")){
-                        BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;
-                        BitmapFactory.decodeFile(requested,opts);
-                        opts.inSampleSize=1;
-                        while(Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>2400)opts.inSampleSize*=2;
-                        opts.inJustDecodeBounds=false;
-                        decoded=BitmapFactory.decodeFile(requested,opts);
+                        decoded=BuiltinWallpaper.fromFile(context,requested);
                     }else{
                         BuiltinWallpaper item=BuiltinWallpaper.find(requested);
                         if(item!=null)decoded=item.screen(context);
@@ -120,40 +139,38 @@ final class GlassLayer extends View {
                 final Bitmap blurred=snapshot==null?Bitmap.createBitmap(320,smallH,Bitmap.Config.ARGB_8888):snapshot;
                 if(snapshot==null)CockpitArt.crop(new Canvas(blurred),wall,320,smallH,new Paint(Paint.FILTER_BITMAP_FLAG));
                 blur(blurred,radius);
-                post(new Runnable(){public void run(){
+                if(token!=generation)return;
+                main.post(new Runnable(){public void run(){
                     if(token!=generation)return;
                     image=requested.isEmpty()?null:wall;loaded=requested;cover.show(image);
                     Matrix m=new Matrix();m.setScale(w/320f,h/(float)smallH);
                     frost=new BitmapShader(blurred,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
                     frost.setLocalMatrix(m);
                     controls.invalidateSelf();
+                    drawerImage=blurred;
                     if(drawer!=null)drawer.setImageBitmap(blurred);
                     invalidate();
                 }});
-            }catch(OutOfMemoryError e){android.util.Log.w("Cockpit","Wallpaper too large",e);}
+            }catch(OutOfMemoryError low){
+                // Keep an already decoded cover even if its extra blur buffer did not fit.
+                final Bitmap wall=decoded;
+                main.post(new Runnable(){public void run(){
+                    if(token!=generation)return;
+                    cacheKey=null;
+                    if(wall!=null&&!requested.isEmpty()){
+                        image=wall;loaded=requested;cover.show(image);invalidate();
+                    }
+                }});
+            }
         }});
     }
     // Three separable box passes. No RenderEffect, GPU readback or per-frame blur.
     static void blur(Bitmap b,int radius){
         int w=b.getWidth(),h=b.getHeight();
-        int[] a=new int[w*h],tmp=new int[w*h];
-        b.getPixels(a,0,w,0,0,w,h);
-        for(int n=0;n<3;n++){pass(a,tmp,w,h,1,w,radius);pass(tmp,a,h,w,w,1,radius);}
-        b.setPixels(a,0,w,0,0,w,h);
-    }
-    private static void pass(int[] in,int[] out,int n,int rows,int step,int pitch,int radius){
-        int width=radius*2+1;
-        for(int y=0;y<rows;y++){
-            int base=y*pitch,r=0,g=0,b=0;
-            for(int i=-radius;i<=radius;i++){
-                int v=in[base+Math.max(0,i)*step];r+=(v>>16)&255;g+=(v>>8)&255;b+=v&255;
-            }
-            for(int i=0;i<n;i++){
-                out[base+i*step]=0xff000000|((r/width)<<16)|((g/width)<<8)|(b/width);
-                int a=in[base+Math.min(n-1,i+radius+1)*step],d=in[base+Math.max(0,i-radius)*step];
-                r+=((a>>16)&255)-((d>>16)&255);g+=((a>>8)&255)-((d>>8)&255);b+=(a&255)-(d&255);
-            }
-        }
+        int[] pixels=new int[w*h];
+        b.getPixels(pixels,0,w,0,0,w,h);
+        BoxBlur.apply(pixels,w,h,radius);
+        b.setPixels(pixels,0,w,0,0,w,h);
     }
     protected void onDraw(Canvas c){
         if(playerBackground!=null)return;
@@ -164,7 +181,7 @@ final class GlassLayer extends View {
             p.setShader(coverShade);
             c.drawRect(0,0,w,h,p);
         }else{
-            p.setShader(new LinearGradient(0,0,0,125,0x75051023,0x00051023,Shader.TileMode.CLAMP));
+            p.setShader(topShade);
             c.drawRect(0,0,w,125,p);
             panel(c,car,layout.car,25);panel(c,audio,layout.audio,25);panel(c,weather,layout.weather,25);
         }

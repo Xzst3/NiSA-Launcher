@@ -1,8 +1,8 @@
 # Hoax 播放页 · TV 版
 
-[下载 Hoax TV v1.0.2](https://github.com/Xzst3/NiSA-Launcher/releases/download/v1.1.30/Hoax-TV-v1.0.2.apk) · [返回 NiSA 桌面](../README.md)
+[下载已发布的 Hoax TV v1.0.9](https://github.com/Xzst3/NiSA-Launcher/releases/download/v1.1.37/Hoax-TV-v1.0.9.apk) · [返回 NiSA 桌面](../README.md)
 
-从 [NiSA 车机桌面个人版](https://github.com/Xzst3/NiSA-Launcher/tree/dev) 提取的独立横屏播放页。适合装有 Poweramp 的 Android 4.3 电视或电视盒子。应用和 Poweramp 运行在同一台设备上。包名 `cn.hoax.tv`，最低 API 18，目标 API 19。
+从 [NiSA 车机桌面](https://github.com/Xzst3/NiSA-Launcher/tree/dev) 提取的独立横屏播放页，适合装有 Poweramp 的老电视或电视盒子。两个应用需运行在同一台设备上。包名 `cn.hoax.tv`，最低支持 Android 4.3（API 18），目标 Android 4.4（API 19）。
 
 ![Hoax TV 横屏播放页，左侧是落日封面，右侧是曲目、频谱和播放控制](../docs/showcase/tv.webp)
 
@@ -11,8 +11,8 @@
 ## 使用
 
 1. 在电视上安装并打开 Poweramp，确认它能找到音乐并已有播放队列。
-2. 安装 `Hoax-TV-v1.0.2.apk`，从电视应用列表打开「Hoax 播放页」。打开应用不会自动播放。
-3. 按确定播放，或按下键去 Poweramp 选歌，再用返回键回到播放页。退出播放页不会停止 Poweramp。
+2. 安装对应版本的 `Hoax-TV` 安装包，从电视应用列表打开「Hoax 播放页」。打开应用不会自动播放。
+3. 按确定播放，或按下键进入 Poweramp 选歌。返回路径取决于播放器和电视固件，详见[播放状态和返回键](#播放状态和返回键)。退出播放页不会停止 Poweramp。
 
 | 遥控器 | 操作 |
 | --- | --- |
@@ -21,9 +21,19 @@
 | 长按左、右 | 预览快退、快进，松开后跳转。遥控器需支持按键重复，歌曲需有时长 |
 | 上 | 轮换简洁、全屏频谱、星尘光影，保存上次选择 |
 | 下 | 打开 Poweramp |
+| 长按上 | 松开时切换一次随机模式 |
+| 长按下 | 松开时切换一次循环模式 |
 | 返回 | 退出播放页 |
 
+从电视版 v1.0.6 起，收到 Poweramp 模式信息后，播放键组最左侧显示循环键，最右侧显示随机键。用触屏或鼠标点一次切换一次，遥控器也能长按上、下键切换。Poweramp 返回新状态后，屏幕上方会短暂显示模式名称。没有模式信息时保留三个播放键，上下键仍可切换样式和打开 Poweramp。
+
 顶部只显示时间，切换样式时不弹文字。触屏或鼠标可点封面打开 Poweramp，长按空白处切换样式，拖进度条定位，左右划动切歌。播放时保持亮屏。
+
+## 播放状态和返回键
+
+v1.0.9 启动时会先显示曲目和已知进度。如果系统只提供了上一次的播放状态，收到 Poweramp 的实时播放通知或确认曲目进度在前进后，进度条和频谱才会开始变化。返回页面时可能需要等几秒。暂停后保留曲目，看到封面不代表正在播放。
+
+从播放页按下键或点封面打开 Poweramp。在 Poweramp 内按返回，先退出它内部打开的列表或设置，再回到播放页。实际返回路径也受 Poweramp 版本和电视系统影响。在播放页再按返回会退出播放页。
 
 ## 兼容性和权限
 

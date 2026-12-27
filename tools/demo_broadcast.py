@@ -149,13 +149,6 @@ def restart():
     sh("am start -n " + ENTRY)
 
 
-def music_meta(attr, val):
-    run(["adb"] + SERIAL + ["shell"] +
-        ["am", "broadcast", "-a", "android.bluetooth.anw.action.A2DP_METADATA",
-         "-p", PKG, "--ei", "Attribute_id", str(attr),
-         "--es", "MetaData", "'" + val + "'"])
-
-
 # ---------------- 场景 ----------------
 
 SCENES = {}
@@ -398,32 +391,6 @@ def sc_tmc():
     hold_nav(16, nav)
 
 
-@scene("音乐", ("music",))
-def sc_music():
-    head("音乐 · 播放中(曲名/专辑/时长/歌词)")
-    music_meta(2, "夜空中最亮的星")
-    music_meta(3, "世界")
-    music_meta(7, "252000")
-    run(["adb"] + SERIAL + ["shell", "am", "broadcast",
-        "-a", "android.bluetooth.anw.action.A2DP_PLAYSTATUS",
-        "-p", PKG, "--ei", "PlayStatus", "1"])
-    say("看音乐卡:曲名 + 歌手 + 进度条 + 歌词逐行换")
-    for line in ("夜空中最亮的星", "能否听清", "那仰望的人",
-                 "心底的孤独和叹息", "我祈祷拥有一颗透明的心灵", "和会流泪的眼睛"):
-        music_meta(1, line)
-        hold(4)
-
-
-@scene("音乐暂停", ("musicpause",))
-def sc_music_pause():
-    head("音乐 · 已暂停")
-    run(["adb"] + SERIAL + ["shell", "am", "broadcast",
-        "-a", "android.bluetooth.anw.action.A2DP_PLAYSTATUS",
-        "-p", PKG, "--ei", "PlayStatus", "0"])
-    say("看音乐卡:暂停图标")
-    hold(10)
-
-
 @scene("全要素", ("allinone",))
 def sc_allinone():
     head("全要素:导航 + 车道 + 红灯 + 电子眼 + 路况同屏")
@@ -439,10 +406,6 @@ def sc_allinone():
     tl(1, 42, 2)
     say("看极简导航卡:转向 + 车道 + 红灯 + 电子眼 + 路况条全在")
     hold_tl(24, 1, 38, nav)
-
-
-def say(s):
-    print("  · " + s)
 
 
 def main():
@@ -464,7 +427,7 @@ def main():
         order = ["空闲", "巡航", "直行", "左转", "右转", "掉头", "环岛出口",
                  "途经点", "服务区", "收费站", "隧道", "沿当前道路",
                  "车道3", "车道5", "车道8", "车道多推荐",
-                 "红灯", "绿灯", "电子眼", "路况", "音乐", "全要素"]
+                 "红灯", "绿灯", "电子眼", "路况", "全要素"]
         print("全流程播放(每场景后自动重启清车道内存)…")
         for n in order:
             fn = SCENES.get(n)

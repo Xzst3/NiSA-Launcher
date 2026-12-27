@@ -1,10 +1,8 @@
 package io.github.ybshayu.ns.ui.page;
 
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
-import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.StateListDrawable;
@@ -77,7 +75,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
     private final Drawable menuBackground;
 
     public AppsPage(Context c, AppRepo repo, Prefs prefs, Drawable menuBackground) {
-        super(c, "应用", "");
+        super(c);
         // Keep the entire gesture, including a second finger, with the original grid target.
         // The action card added on long press can only receive a new touch after release.
         setMotionEventSplittingEnabled(false);
@@ -256,22 +254,21 @@ public class AppsPage extends Page implements AppRepo.Listener {
     }
 
     @Override public void onAppsChanged(){
-        // Icon completions are ordinary repository events. Leave the active dialog and scroll alone.
         if(menuApp!=null){
             AppRepo.Entry current=ordered().get(menuApp.pkg);
             if(current==null)dismissUninstallOverlay();
-            else showIcon(menuIcon,current);
-        }
-        // AppRepo replaces all entries on package changes. Icon loads keep the same entries
-        // and must not reset the adapter or cancel the gesture under the user's finger.
-        if(grid.draggedApp!=null&&repo.apps().contains(grid.draggedApp)){
-            for(int i=0;i<grid.getChildCount();i++){
-                Tile tile=(Tile)grid.getChildAt(i);
-                if(tile.picture.getDrawable()==null)showIcon(tile.picture,tile.item);
-            }
-            return;
+            else {menuApp=current;showIcon(menuIcon,current);}
         }
         update(false);
+    }
+
+    @Override public void onIconsChanged(){
+        if(menuApp!=null&&menuIcon!=null&&menuIcon.getDrawable()==null)showIcon(menuIcon,menuApp);
+        // Updating a bitmap must not reset the adapter, search, drag or scroll position.
+        for(int i=0;i<grid.getChildCount();i++){
+            Tile tile=(Tile)grid.getChildAt(i);
+            if(tile.picture.getDrawable()==null)showIcon(tile.picture,tile.item);
+        }
     }
 
     private void update(boolean first){
@@ -299,7 +296,8 @@ public class AppsPage extends Page implements AppRepo.Listener {
             segments[i].setTextColor(i==category?WHITE:MUTED);
         }
         String msg;
-        if(query.length()>0)msg="没有匹配的应用";
+        if(!repo.loaded())msg="正在读取应用…";
+        else if(query.length()>0)msg="没有匹配的应用";
         else if(category==1)msg="长按应用，选择「设为常用」";
         else if(category==2)msg="还没有下载应用";
         else if(category==3)msg="没有可显示的系统应用";
@@ -387,25 +385,8 @@ public class AppsPage extends Page implements AppRepo.Listener {
         }
     }
 
-    /** Never attach the cached drawable to a view: Android drawables own a single callback. */
     private void showIcon(ImageView target,AppRepo.Entry app){
-        Drawable d=repo.iconOf(app);
-        if(d==null){target.setImageDrawable(null);return;}
-        Drawable.ConstantState state=d.getConstantState();
-        Drawable icon;
-        if(state!=null){
-            icon=state.newDrawable(getResources()).mutate();
-        }else{
-            Rect old=new Rect(d.getBounds());
-            Bitmap copy=Bitmap.createBitmap(144,144,Bitmap.Config.ARGB_8888);
-            try{
-                d.setBounds(0,0,144,144);
-                d.draw(new Canvas(copy));
-            }finally{d.setBounds(old);}
-            icon=new BitmapDrawable(getResources(),copy);
-        }
-        icon.setFilterBitmap(true);
-        target.setImageDrawable(icon);
+        target.setImageDrawable(repo.iconOf(app));
     }
 
     private final class Tile extends FrameLayout {
@@ -441,14 +422,16 @@ public class AppsPage extends Page implements AppRepo.Listener {
             });
         }
         void bind(AppRepo.Entry entry){
+            boolean same=item==entry;
             item=entry;
             // Keep AbsListView's private recycle/attach flags on the first measured tile.
             ViewGroup.LayoutParams lp=getLayoutParams();
             if(lp==null)setLayoutParams(new AbsListView.LayoutParams(-1,grid.cellHeight));
             else if(lp.height!=grid.cellHeight){ lp.height=grid.cellHeight;requestLayout(); }
-            picture.setLayoutParams(Ui.lp(grid.iconSize,grid.iconSize));
-            title.setText(name(entry));
-            showIcon(picture,entry);
+            if(picture.getLayoutParams().width!=grid.iconSize)
+                picture.setLayoutParams(Ui.lp(grid.iconSize,grid.iconSize));
+            if(!same)title.setText(name(entry));
+            if(!same||picture.getDrawable()==null)showIcon(picture,entry);
         }
     }
 

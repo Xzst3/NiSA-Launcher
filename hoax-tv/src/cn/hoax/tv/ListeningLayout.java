@@ -3,6 +3,8 @@ package cn.hoax.tv;
 /** Shared by the artwork, FFT overlay and hit tests in logical TV pixels. */
 final class ListeningLayout {
     static final int NONE=0, ALBUM=2, WAVE=3, SEEK=4, PREV=5, PLAY=6, NEXT=7, STYLE=8;
+    static final int REPEAT=10, SHUFFLE=11;
+    static boolean modeKey(int key){return key==REPEAT||key==SHUFFLE;}
     static final int SIMPLE=0, DESKTOP=1, STARS=2;
     static int nextStyle(int current){return current==STARS?SIMPLE:current+1;}
     int screenWidth,screenBottom;
@@ -12,6 +14,12 @@ final class ListeningLayout {
     }
     float left, top, side, x, w, title, artist, wave, track, time, controls;
     float center, step, size;
+    private boolean modes;
+    void showModes(boolean visible){
+        modes=visible;
+        step=visible?Math.min(w*.195f,148):Math.min(w*.33f,218);
+        center=x+w*.5f;
+    }
 
     void fit(int width, int height) {
         screenWidth=width;screenBottom=height;
@@ -27,8 +35,7 @@ final class ListeningLayout {
         // Keep both columns aligned below the clock.
         top=(height-side)*.5f+4f;
         x=left+side+gap;
-        center=x+w*.5f;
-        step=Math.min(w*.33f,218);
+        showModes(modes);
         size=Math.min(1.14f,side/442);
         title=top+side*.111f;
         artist=top+side*.257f;
@@ -51,7 +58,10 @@ final class ListeningLayout {
         if(Math.abs(py-track)<=30*size)return SEEK;
         if(Math.abs(py-wave)<=32*size)return WAVE;
         if(Math.abs(py-controls)<=61*size){
-            for(int i=-1;i<=1;i++)if(Math.abs(px-center-i*step)<=66*size)return PLAY+i;
+            if(step<=0)return NONE;
+            int i=Math.round((px-center)/step);
+            if(Math.abs(i)>(modes?2:1)||Math.abs(px-center-i*step)>66*size)return NONE;
+            return i==-2?REPEAT:i==2?SHUFFLE:PLAY+i;
         }
         return NONE;
     }

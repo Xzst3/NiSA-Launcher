@@ -17,7 +17,6 @@ import java.util.List;
 import io.github.ybshayu.ns.data.AppRepo;
 import io.github.ybshayu.ns.data.Prefs;
 import io.github.ybshayu.ns.ui.IconPaths;
-import io.github.ybshayu.ns.ui.IconView;
 import io.github.ybshayu.ns.ui.Palette;
 import io.github.ybshayu.ns.ui.Ui;
 
@@ -137,6 +136,9 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
     }
 
     public void dismiss() {
+        pendingIcons.clear();
+        dismissPickOverlay();
+        grid.removeAllViews();
         setVisibility(GONE);
     }
 
@@ -144,16 +146,45 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
         return getVisibility() == VISIBLE;
     }
 
-    @Override
-    public void onAppsChanged() {
-        /* 面板开着时应用列表/图标变了（装/卸载、图标异步加载完）就重刷一格 */
-        if (isShowing()) rebuild();
-        else if (pickOverlay != null) buildPickList();
+    private final java.util.Map<ImageView,AppRepo.Entry> pendingIcons =
+            new java.util.HashMap<ImageView,AppRepo.Entry>();
+
+    @Override public void onAppsChanged() {
+        if (!isShowing()) return;
+        rebuild();
+        if (pickOverlay != null) buildPickList();
+    }
+
+    @Override public void onIconsChanged() {
+        java.util.Iterator<java.util.Map.Entry<ImageView,AppRepo.Entry>> it =
+                pendingIcons.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<ImageView,AppRepo.Entry> item = it.next();
+            Drawable icon = repo.iconOf(item.getValue());
+            if (icon == null) continue;
+            ImageView target = item.getKey();
+            target.setImageDrawable(icon);
+            target.setBackground(null);
+            it.remove();
+        }
+    }
+
+    private void bindIcon(FrameLayout wrap, AppRepo.Entry e, int size) {
+        ImageView iv = new ImageView(getContext());
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        Drawable icon = repo.iconOf(e);
+        iv.setImageDrawable(icon);
+        if (icon == null) {
+            pendingIcons.put(iv,e);
+            iv.setBackground(Ui.glass(10f, 0x14FFFFFF, 0x22FFFFFF));
+        }
+        wrap.addView(iv, Ui.flGravity(size, size, Gravity.CENTER));
     }
 
     /* ---------- 2×2 主面板 ---------- */
 
     private void rebuild() {
+        pendingIcons.clear();
         grid.removeAllViews();
         Context c = getContext();
         ArrayList<String> quick = prefs != null ? prefs.getQuickApps() : new ArrayList<String>();
@@ -198,17 +229,7 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
 
             FrameLayout iconWrap = Ui.frame(c);
             iconWrap.setBackground(Ui.glass(14f, 0x1FFFFFFF, 0x14FFFFFF));
-            Drawable d = repo.iconOf(e);
-            if (d != null) {
-                ImageView iv = new ImageView(c);
-                iv.setImageDrawable(d);
-                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                iconWrap.addView(iv, Ui.flGravity(52, 52, Gravity.CENTER));
-            } else {
-                IconView iv = Ui.icon(c,
-                        e.iconPath != null ? e.iconPath : IconPaths.GRID, 40, Palette.TX);
-                iconWrap.addView(iv, Ui.flGravity(52, 52, Gravity.CENTER));
-            }
+            bindIcon(iconWrap, e, 52);
             col.addView(iconWrap, Ui.lp(64, 64));
 
             TextView n = Ui.text(c, e.label, 13, Palette.TX, true);
@@ -361,17 +382,7 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
             row.setBackground(Ui.glass(12f, 0x14FFFFFF, 0x22FFFFFF));
 
             FrameLayout iconWrap = Ui.frame(c);
-            Drawable d = repo.iconOf(e);
-            if (d != null) {
-                ImageView iv = new ImageView(c);
-                iv.setImageDrawable(d);
-                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                iconWrap.addView(iv, Ui.flGravity(36, 36, Gravity.CENTER));
-            } else {
-                IconView iv = Ui.icon(c,
-                        e.iconPath != null ? e.iconPath : IconPaths.GRID, 26, Palette.TX);
-                iconWrap.addView(iv, Ui.flGravity(36, 36, Gravity.CENTER));
-            }
+            bindIcon(iconWrap, e, 36);
             row.addView(iconWrap, Ui.lp(40, 40));
 
             TextView n = Ui.text(c, e.label, 15, Palette.TX, true);
@@ -402,12 +413,9 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
 
     /** 应用列表刷新时同步选择器内容（装/卸载、图标加载完）。 */
     private void buildPickList() {
-        if (!(pickOverlay instanceof FrameLayout)) return;
-        LinearLayout list = ((FrameLayout) pickOverlay)
-                .findViewWithTag("pickList") instanceof LinearLayout
-                ? (LinearLayout) ((FrameLayout) pickOverlay).findViewWithTag("pickList")
-                : null;
-        if (list != null) buildPickListInto(list);
+        if (pickOverlay == null) return;
+        View list = pickOverlay.findViewWithTag("pickList");
+        if (list instanceof LinearLayout) buildPickListInto((LinearLayout) list);
     }
 
     private void closePick() {

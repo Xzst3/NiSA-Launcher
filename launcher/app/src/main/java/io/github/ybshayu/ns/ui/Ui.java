@@ -3,7 +3,6 @@ package io.github.ybshayu.ns.ui;
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -38,13 +37,6 @@ public final class Ui {
         return t;
     }
 
-    public static TextView ellipsize(TextView t, int maxWidthPx) {
-        t.setSingleLine(true);
-        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        t.setMaxWidth(maxWidthPx);
-        return t;
-    }
-
     /**
      * v1.9.29：只有内容真的变了才 setText。
      * 导航/车况每秒刷新多次，原样 setText 会无条件 requestLayout+invalidate。
@@ -54,20 +46,6 @@ public final class Ui {
         if (s == null) s = "";
         CharSequence old = t.getText();
         if (old == null || !s.toString().contentEquals(old)) t.setText(s);
-    }
-
-    /**
-     * 字距：API 19 没有 TextView.setLetterSpacing（API 21 才有），
-     * 短标签改用细空格（U+2009）撑开，视觉接近原型的 letter-spacing。
-     */
-    public static String spaced(String s) {
-        if (s == null || s.length() < 2) return s;
-        StringBuilder sb = new StringBuilder(s.length() * 2);
-        for (int i = 0; i < s.length(); i++) {
-            if (i > 0) sb.append('\u2009');
-            sb.append(s.charAt(i));
-        }
-        return sb.toString();
     }
 
     /* ---------- 图标 ---------- */
@@ -99,11 +77,6 @@ public final class Ui {
         return d;
     }
 
-    /** 卡片底（规范 §4）。 */
-    public static GradientDrawable card() {
-        return glass(Palette.CARD_R, Palette.card(), Palette.CARD_BD);
-    }
-
     /** 芯片底（规范 §4）。 */
     public static GradientDrawable chip() {
         return glass(Palette.CHIP_R, Palette.CHIP_BG, Palette.CHIP_BD);
@@ -133,14 +106,6 @@ public final class Ui {
 
     public static FrameLayout frame(Context c) {
         return new FrameLayout(c);
-    }
-
-    /** 卡片容器：自带 card_bg 底 + 内边距。 */
-    public static FrameLayout cardBox(Context c, float padH, float padV) {
-        FrameLayout f = new FrameLayout(c);
-        f.setBackground(card());
-        f.setPadding((int) padH, (int) padV, (int) padH, (int) padV);
-        return f;
     }
 
     /* ---------- 布局参数 ---------- */
@@ -176,40 +141,11 @@ public final class Ui {
         return p;
     }
 
-    public static void margin(View v, int l, int t, int r, int b) {
-        ViewGroup.LayoutParams p = v.getLayoutParams();
-        if (p instanceof ViewGroup.MarginLayoutParams) {
-            ((ViewGroup.MarginLayoutParams) p).setMargins(l, t, r, b);
-        }
-    }
-
-    public static void size(View v, int w, int h) {
-        ViewGroup.LayoutParams p = v.getLayoutParams();
-        if (p == null) {
-            p = new ViewGroup.LayoutParams(w, h);
-        } else {
-            p.width = w;
-            p.height = h;
-        }
-        v.setLayoutParams(p);
-    }
-
     /** 居中用的 weight-1 占位。 */
     public static View spacer(Context c) {
         View v = new View(c);
         v.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
         return v;
-    }
-
-    public static View divider(Context c, int widthPx, int heightPx, int color) {
-        View v = new View(c);
-        v.setBackgroundColor(color);
-        v.setLayoutParams(new LinearLayout.LayoutParams(widthPx, heightPx));
-        return v;
-    }
-
-    public static int dp(Context c, float dp) {
-        return (int) (dp * c.getResources().getDisplayMetrics().density + 0.5f);
     }
 
     /* ---------- 换色（用户自定义颜色用） ---------- */
@@ -250,11 +186,5 @@ public final class Ui {
                 retintCards(g.getChildAt(i), fill, stroke);
             }
         }
-    }
-
-    /** 造一张打了 tag 的卡片底，方便后续换色。 */
-    public static GradientDrawable cardTagged(View v) {
-        v.setTag(TAG_CARD);
-        return card();
     }
 }

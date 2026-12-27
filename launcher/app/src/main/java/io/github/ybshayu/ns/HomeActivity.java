@@ -3,7 +3,6 @@ package io.github.ybshayu.ns;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.os.AsyncTask;
 import android.os.Bundle;
 import android.os.Handler;
@@ -19,17 +18,17 @@ import android.widget.TextView;
 
 import io.github.ybshayu.ns.data.AppRepo;
 import io.github.ybshayu.ns.data.BuiltinWallpaper;
-import io.github.ybshayu.ns.data.Apps;
 import io.github.ybshayu.ns.data.DataHub;
+import io.github.ybshayu.ns.data.UiUpdates;
 import io.github.ybshayu.ns.data.Prefs;
 import io.github.ybshayu.ns.data.DynamicWallpaperStore;
 import io.github.ybshayu.ns.ui.DynamicWallpaperView;
-import io.github.ybshayu.ns.preview.TrafficReplay;
 import io.github.ybshayu.ns.ui.Palette;
 import io.github.ybshayu.ns.ui.ScalingRoot;
 import io.github.ybshayu.ns.ui.Ui;
 import io.github.ybshayu.ns.ui.WallpaperView;
 import io.github.ybshayu.ns.ui.home.StatusBar;
+import io.github.ybshayu.ns.diag.FlightLog;
 import io.github.ybshayu.ns.ui.home.HomeScreen;
 import io.github.ybshayu.ns.ui.home.LauncherStage;
 import io.github.ybshayu.ns.ui.page.AppsPage;
@@ -44,24 +43,22 @@ import java.util.Calendar;
  *
  * 一棵 Activity：ScalingRoot 把 1280×720 设计空间缩放到实屏，
  * stage 里依次是壁纸 → 主页 → 内页 → 悬浮窗 → toast。
- * 数据全部来自 DataHub（HSAE binder + 高德广播），UI 只读快照。
+ * DataHub 汇总系统、导航、天气与音乐数据。
  */
-public class HomeActivity extends Activity implements ThemeState.Listener {
+public class HomeActivity extends Activity implements UiUpdates.Listener {
 
     /* 内页索引 */
-    /* v1.7.7：导航 Hub 页已删除，导航入口直接打开高德 App。 */
-    /* v2.5.7：取消方控后「方向盘按键」页整页删除，内页从 5 个变 4 个，索引整体 -1。 */
     private static final int PAGE_APPS = 0;
     private static final int PAGE_WALLPAPER = 1;
-    private static final int PAGE_SETTINGS = 2;
+    static final int PAGE_SETTINGS = 2;
     private static final int PAGE_COUNT = 3;
 
-    private DataHub hub;
+    DataHub hub;
     private Prefs prefs;
     private AppRepo appRepo;
 
     private ScalingRoot scalingRoot;
-    private LauncherStage stage;
+    LauncherStage stage;
     private WallpaperView wallpaper;
     private DynamicWallpaperView dynamicWallpaper;
     private boolean wallpaperResumed;
@@ -69,26 +66,15 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     private boolean screenBlank;
     private float savedBrightness;
     private int savedSystemUi;
-    private HomeScreen home;
-    private TrafficReplay trafficReplay;
+    HomeScreen home;
     private StatusBar statusBar;
     private TextView toast;
     /* v1.0.2 规范第 1 项：卡片主页两侧上滑弹出的四应用快捷面板（挂 stage，toast 之下）。 */
     private io.github.ybshayu.ns.ui.home.QuickPanel quickPanel;
 
-    /**
-     * v2.7.4：顶栏改用「先保证背景、再固定白字」，不再是"猜字色"。
-     *
-     * <p>三条硬数字（sRGB 亮度 0~255，因为 Android 的 alpha 混合就发生在 sRGB 空间）：
-     * <ul>
-     *   <li>白字要 4.5:1，背景必须 ≤ <b>118</b></li>
-     *   <li>白字 / 深字对比度相等的那一点在 <b>128</b>（≈50% 灰）——导航区大字按它分流</li>
-     *   <li>自定义壁纸在 {@code drawCustom()} 里已经全局压了 22% 黑，采样必须乘 0.78</li>
-     * </ul>
-     */
+    // The wallpaper already has a 22% black overlay. Only dim the top band
+    // further when the resulting contrast would be too low for white icons.
     private static final double SCRIM_TARGET_V = 118.0;
-    /** 导航区大字换深色的分界（128 ≈ 50% 灰，两种字色对比度在这点相等）。 */
-    private static final double DARK_TEXT_V = 128.0;
     /** 自定义壁纸在 WallpaperView.drawCustom() 里叠的全局压暗。 */
     private static final double CUSTOM_SCRIM = 0.78;
     /** 顶栏补黑的强度上限（再深就明显发黑了）。 */
@@ -99,79 +85,8 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
-    /**
-     * v2.7.21：内存采样，每 60 秒一条。
-     *
-     * <p>为什么要加：车机只有 384MB，但之前整份飞行日志里<b>一条内存记录都没有</b>，
-     * 老爷问"还扛得住吗"，我根本没法回答 —— 只能靠猜，那不行。
-     *
-     * <p>三项要一起看：
-     * <ul>
-     *   <li><b>java</b>：Dalvik 堆。持续上涨通常是 View / 集合泄漏</li>
-     *   <li><b>native</b>：Skia 位图与 JNI 缓冲。壁纸、应用图标解码都落在这里</li>
-     *   <li><b>系统可用</b>：这才是决定会不会被 LMK 杀的指标，java 堆没满也可能先被杀</li>
-     * </ul>
-     */
-    private final Runnable memTask = new Runnable() {
-        public void run() {
-            sampleMemory();
-            main.postDelayed(this, 60000L);
-        }
-    };
 
-    private void sampleMemory() {
-        try {
-            Runtime rt = Runtime.getRuntime();
-            long max = rt.maxMemory();
-            long used = rt.totalMemory() - rt.freeMemory();
-            long nat = android.os.Debug.getNativeHeapAllocatedSize();
-            String avail = "?";
-            String total = "?";
-            String low = "";
-            android.app.ActivityManager am =
-                    (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
-            if (am != null) {
-                android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
-                am.getMemoryInfo(mi);
-                avail = mb(mi.availMem);
-                total = mb(mi.totalMem);
-                low = mi.lowMemory ? " ★低内存" : "";
-            }
-            io.github.ybshayu.ns.diag.FlightLog.get(this).log("MEM",
-                    "java " + mb(used) + "/" + mb(max)
-                            + " · native " + mb(nat)
-                            + " · 系统可用 " + avail + "/" + total + low);
-        } catch (Throwable t) {
-            io.github.ybshayu.ns.diag.FlightLog.get(this).log("MEM", "采样失败 " + t);
-        }
-    }
-
-    private static String mb(long bytes) {
-        return (bytes / 1048576L) + "MB";
-    }
-
-    /* v1.9.29：刷新合并。
-     * 导航中高德 10001/10019/60073/13011 合计 ~10 条/秒，原来每条都 post 一次
-     * 全量 refresh()，主线程被车道/路况视图重建占满，表现就是导航显示滞后、
-     * 卡住不动。这里同一时刻只保留一个 pending，80ms 内到达的多次请求合并成一次。 */
-    private boolean refreshPending;
-    private final Runnable refreshTask = new Runnable() {
-        public void run() {
-            refreshPending = false;
-            refresh();
-        }
-    };
-
-    /* v1.9.29：回家/公司失败提示。命令发出后仍没有新的导航帧，
-     * 说明高德没接（未设置地址/未运行），只提示，不自动打开高德。 */
-    private int routeToken;
-
-    /* v2.1.1：上次按回家/公司的时刻，1.5 秒防抖（实车出现过 216ms 双击）。 */
-    private long lastRoutePressMs;
-
-    /* v2.1.5：用户最后一次「主动跳到别的应用」的时刻（点回家/公司、点应用图标）。
-     * 开机窗口内的 8/20/35 秒复位是为了压掉车机自带高德的抢前台，
-     * 但用户自己跳走时不能抢——否则刚点开的导航会被顶掉。 */
+    // An explicit launch from any shortcut must suppress boot-time reassertion.
     private long lastUserJumpMs;
 
     /* v2.1.0：开机后把桌面拉回前台（车机自己的高德自启动会抢焦点）。 */
@@ -182,36 +97,32 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     };
 
     /* v1.9.29：性能观测（只有飞行日志开启时才会落盘）。 */
+    private FlightLog flightLog;
     private long perfLastLog, perfCount, perfSum, perfMax;
 
-    private Bitmap dayBmp, nightBmp;
-    private BuiltinWallpaper selectedBuiltin;
-    private Bitmap builtinBitmap;
-    private AsyncTask<Void, Void, Bitmap> loadBuiltin;
-    /** 导航区大字用深色（true）/ 白色（false）；顶栏永远是白色。 */
-    private boolean topBright;
-    /** 当前壁纸顶部带 P95 亮度（0~255，未叠加压暗的原始值）。 */
-    private double topLum;
-    /** v1.0.2 第 3 项：导航条带（文字所在区域）采样结果，换壁纸时重算并缓存。 */
-    private boolean navBandLum;
-    /** v2.6.0：导航压暗层 / 死区提亮层（都在壁纸之上、内容之下）。 */
+    private AsyncTask<Void, Void, Bitmap> wallpaperTask;
+    private String requestedWallpaper, shownWallpaper;
+    private boolean wallpaperNight;
     private View navDimLayer;
     private boolean navDimShown;
-    private String loadedDayPath = "", loadedNightPath = "";
 
-    /* v1.7.7：方控昼夜键的"手动覆盖"。按键直接翻转主题；
-     * 本项目的昼夜还受"壁纸模式 + 灯光 + 时段"三路影响，所以手动翻转要能被记住，
-     * 但又必须在**灯光真的变化**时让位，见 tick 里的灯光变化检测。 */
+    // Keep a manual override until an actual change in vehicle lighting.
     private Boolean manualNight;
     private int lastLightsForManual = Integer.MIN_VALUE;
 
-    /** 极简页最近一次应用的昼夜（用于只在昼夜变化时重建三张卡）。 */
-    private Boolean lastMinimNight;
-
+    private long clockMinute = -1;
     private final Runnable tick = new Runnable() {
         public void run() {
-            updateClock();
-            requestRefresh();
+            if (!wallpaperResumed || screenBlank) return;
+            hub.checkPlayer();
+            int fields = UiUpdates.ROAD | UiUpdates.STATUS;
+            if (System.currentTimeMillis() / 60000L != clockMinute) {
+                updateClock();
+                if (wallpaperNight != effectiveNight()) applyWallpaper();
+                fields |= UiUpdates.WEATHER;
+            }
+            if (current < 0 && home.playbackChanged()) fields |= UiUpdates.MUSIC;
+            refresh(fields);
             main.postDelayed(this, 1000);
         }
     };
@@ -225,72 +136,9 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         hub = DataHub.get(this);
+        flightLog = FlightLog.get(getApplicationContext());
         prefs = hub.prefs();
         hub.start();
-
-        /* v2.3.4：手机端预览用的演示数据注入。
-         * 只有 `am start ... --ez demo true` 才会触发，车机正常开机永远不带这个 extra。 */
-        if (getIntent() != null && getIntent().getBooleanExtra("demo", false)) {
-            int stopSec = getIntent().getIntExtra("demoStopSec", 0);
-            int parkSec = getIntent().getIntExtra("demoParkSec", 0);
-            io.github.ybshayu.ns.data.DemoInject.start(hub, stopSec, parkSec);
-            hub.logPublic("DEMO", "演示数据已注入（仅本次进程，重启即恢复真实数据）"
-                    + (stopSec > 0 ? "；" + stopSec + " 秒后模拟广播断流（车速保持）" : ""));
-        }
-
-        /* v2.5.8：调试用 —— `--ez resetColors true` 走设置页「恢复默认」同一条代码路径。
-         * 手机 MIUI 会把 `input tap` 吞掉（实测点顶栏图标都没反应），没法用点击验证开关/按钮。 */
-        if (getIntent() != null && getIntent().getBooleanExtra("resetColors", false)) {
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                    new Runnable() {
-                        public void run() {
-                            if (pages[PAGE_SETTINGS] instanceof SettingsPage) {
-                                ((SettingsPage) pages[PAGE_SETTINGS]).resetAllColors();
-                            }
-                        }
-                    }, 900);
-        }
-
-        /* v2.7.4：调试用 —— `--ez openChangelog true` 直接打开「更新记录」浮层。
-         * 同样是因为这台手机把 `input tap` 吞掉了，点不进设置页那个入口。 */
-        if (getIntent() != null && getIntent().getBooleanExtra("openChangelog", false)) {
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                    new Runnable() {
-                        public void run() {
-                            showPage(PAGE_SETTINGS);
-                            if (pages[PAGE_SETTINGS] instanceof SettingsPage) {
-                                ((SettingsPage) pages[PAGE_SETTINGS]).showChangelogForDebug();
-                            }
-                        }
-                    }, 900);
-        }
-
-        /* v2.4.5：调试用 —— `--ei openPage N` 直接打开指定内页
-         * （0 应用 / 1 壁纸 / 2 设置，99 = 壁纸+选择器）。
-         * 手机上没有 adb 点击权限时用它截图核对内页布局。 */
-        if (getIntent() != null && getIntent().hasExtra("openPage")) {
-            final int pg = getIntent().getIntExtra("openPage", -1);
-            if (pg >= 0 && pg < PAGE_COUNT) {
-                /* 等 buildStage() 把页面建好再切 */
-                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                        new Runnable() {
-                            public void run() {
-                                showPage(pg);
-                            }
-                        }, 900);
-            } else if (pg == 99) {
-                /* 99 = 壁纸页 + 直接打开文件选择器（调试用） */
-                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-                        new Runnable() {
-                            public void run() {
-                                showPage(PAGE_WALLPAPER);
-                                if (pages[PAGE_WALLPAPER] instanceof WallpaperPage) {
-                                    ((WallpaperPage) pages[PAGE_WALLPAPER]).openPickerForDebug();
-                                }
-                            }
-                        }, 900);
-            }
-        }
 
         /* 应用仓库：PackageManager 动态查询 + 安装/卸载广播同步 */
         appRepo = new AppRepo(this);
@@ -303,104 +151,23 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         }
 
         buildUi();
-        if (TrafficReplay.available(this)) {
-            trafficReplay = new TrafficReplay(this, hub, stage, new TrafficReplay.Listener() {
-                public void onRefresh() { refresh(); }
-                public void onHomePage(int page) {
-                    showPage(-1);
-                    home.setPage(page, true);
-                    updateTopbarTheme();
-                    refresh();
-                }
-            });
-            trafficReplay.handleIntent(getIntent());
-        }
-
-        // Only the separate replay build may override the user's saved layout.
-        if (trafficReplay != null && b == null && getIntent() != null) {
-            int page = getIntent().getIntExtra("page", -1);
-            if (page >= 0 && page <= 2) home.setPage(page, false);
-        }
-
-        /* 验收辅助：--ei fakeSource 1(FM) / 2(USB) 注入假数据，让手机也能看到
-         * 非蓝牙卡片的真实布局。真车上 ISource 会覆盖它，正常启动不会传这个参数。 */
-        int fakeSrc = getIntent() != null ? getIntent().getIntExtra("fakeSource", -1) : -1;
-        if (fakeSrc >= 0) {
-            hub.debugForceSource(fakeSrc);
-            refresh();
-        }
         /* v2.2.0：冷启动也要刷一次顶栏主题。上次停在极简页时
          * setPage(..., false) 不触发 onPageChanged，浅底白字会看不见。 */
         updateTopbarTheme();
 
-        /* v2.7.21：内存采样在启动 3 秒后先记一条，之后每 60 秒一条。
-         * onDestroy 里的 removeCallbacksAndMessages(null) 会一并清掉。 */
-        main.postDelayed(memTask, 3000L);
-
-        /* 验收辅助：--ez route true 触发回家流程，并在 200ms 后再触发一次——
-         * 飞行日志里应只出现一条“回家”记录，用于验证 1.5s 防抖。 */
-        if (getIntent() != null && getIntent().getBooleanExtra("route", false)) {
-            main.postDelayed(new Runnable() {
-                public void run() {
-                    startAmapRoute(true);
-                }
-            }, 2500);
-            main.postDelayed(new Runnable() {
-                public void run() {
-                    startAmapRoute(true);
-                }
-            }, 2700);
-        }
-
-        ThemeState.addListener(this);
-        hub.addNavListener(new DataHub.NavListener() {
-            public void onNav() {
-                requestRefresh();
-            }
-        });
-        hub.addMusicListener(new DataHub.MusicListener() {
-            public void onMusic() {
-                requestRefresh();
-            }
-        });
-        lastLightsForManual = hub.car.lights;
-        hub.addCarListener(new DataHub.CarListener() {
-            public void onCar() {
-                /* v2.1.0：灯光字节一变，立即清掉手动昼夜覆盖并重刷壁纸，
-                 * 不再等 tick 的 1 秒轮询（用户要求“切灯就立即跟随”）。 */
-                if (hub.car.lights >= 0 && hub.car.lights != lastLightsForManual) {
-                    lastLightsForManual = hub.car.lights;
-                    manualNight = null;
-                    applyWallpaper(false);
-                    applyColors();
-                }
-                requestRefresh();
-            }
-        });
-        hub.addConnListener(new DataHub.ConnListener() {
-            public void onConn() {
-                requestRefresh();
-            }
-        });
-        hub.addAirListener(new DataHub.AirListener() {
-            public void onAir() {
-                requestRefresh();
-            }
-        });
-        hub.addWeatherListener(new DataHub.WeatherListener() {
-            public void onWeather() {
-                requestRefresh();
-            }
-        });
-        /* v2.5.7：方控（方向盘按键）整体取消 —— 按键监听已移除，见 CHANGELOG。 */
+        lastLightsForManual = hub.lights();
 
         /* 用户自定义配色：默认全 0，等于规范原样 */
         Palette.loadUserColors(prefs.getUserColors());
 
-        /* v2.1.0：车道推荐已改成只信 13012 的 trafficLaneAdvised，
-         * 不再需要后台扫描 84 张 land_N 图片判断“红色占比”，启动时省掉这次扫描。 */
-
-        applyWallpaper(true);
+        applyWallpaper();
+        io.github.ybshayu.ns.data.WallpaperStore.rescueLegacy(getApplicationContext(), prefs, new Runnable() {
+            public void run() {
+                if (isFinishing() || destroyed) return;
+                if (pages[PAGE_WALLPAPER] != null) ((WallpaperPage) pages[PAGE_WALLPAPER]).rebuild();
+                applyWallpaper();
+            }
+        });
         showPage(-1);
         updateClock();
         applyColors();
@@ -425,18 +192,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
             setScreenBlank(false);
             home.dismissMenu();
             openDesktop();
-            return;
         }
-        if (trafficReplay == null) return;
-        setIntent(intent);
-        int page = intent.getIntExtra("page", -1);
-        if (page >= 0 && page <= 2) {
-            showPage(-1);
-            home.setPage(page, true);
-            updateTopbarTheme();
-        }
-        trafficReplay.handleIntent(intent);
-        refresh();
     }
 
     private void hideSystemBar() {
@@ -457,7 +213,8 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     private void setScreenBlank(boolean blank) {
         if (screenBlank == blank || (blank && (!wallpaperResumed || !hasWindowFocus()))) return;
         screenBlank = blank;
-        gestureStartedHere = false;
+        swipe.cancel();
+        swipeConsumed = false;
         Window window = getWindow();
         WindowManager.LayoutParams attrs = window.getAttributes();
         View decor = window.getDecorView();
@@ -479,13 +236,18 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         window.setAttributes(attrs);
         home.running(!blank && wallpaperResumed && current < 0);
         updateWallpaperPlayback();
-        if (!blank && wallpaperResumed) refresh();
+        bindUi();
     }
 
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        // Includes user-initiated task switches outside our own launch buttons.
+        userLeftDesktop();
+    }
+
+    private void userLeftDesktop() {
+        lastUserJumpMs = SystemClock.elapsedRealtime();
+        main.removeCallbacks(bootReassertTask);
         leftForApp = true;
     }
 
@@ -493,8 +255,8 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     protected void onResume() {
         super.onResume();
         hideSystemBar();
-        if (trafficReplay != null) trafficReplay.resume();
-        gestureStartedHere = false;
+        swipe.cancel();
+        swipeConsumed = false;
         // Close the full-screen player before the first resumed frame. A focus change
         // or ordinary pause alone (e.g. a system dialog) must not dismiss it.
         if (leftForApp) {
@@ -504,37 +266,55 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         wallpaperResumed = true;
         home.running(current < 0);
         updateWallpaperPlayback();
-        hub.setUiMuted(false);
-        hub.notifyAllUi();
-        io.github.ybshayu.ns.data.Heading.start(this);   // 指南针 GPS 航向
-        refresh();
+        bindUi();
+    }
+
+    private void bindUi() {
         main.removeCallbacks(tick);
-        main.post(tick);
+        if (screenBlank || !wallpaperResumed) {
+            hub.pauseUi(this);
+            return;
+        }
+        hub.resumeUi(this);
+        if (requestedWallpaper == null || wallpaperNight != effectiveNight()) applyWallpaper();
+        updateClock();
+        onDataChanged(UiUpdates.ALL);
+        main.postDelayed(tick, 1000);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         if (stage != null) stage.clearTransfer();
-        if (trafficReplay != null) trafficReplay.pause();
-        gestureStartedHere = false;
+        swipe.cancel();
+        swipeConsumed = false;
         wallpaperResumed = false;
         setScreenBlank(false);
         home.running(false);
         updateWallpaperPlayback();
-        io.github.ybshayu.ns.data.Heading.stop();
-        hub.setUiMuted(true);
-        main.removeCallbacks(tick);
-        main.removeCallbacks(refreshTask);
-        refreshPending = false;
+        bindUi();
     }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (appRepo != null) appRepo.trimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            if (home != null) home.releaseIdleImages();
+            if (pages[PAGE_WALLPAPER] != null) WallpaperPage.trimMemory();
+        }
+    }
+
+    private boolean destroyed;
 
     @Override
     protected void onDestroy() {
-        if (loadBuiltin != null) loadBuiltin.cancel(false);
-        if (trafficReplay != null) trafficReplay.destroy();
+        destroyed = true;
+        if (wallpaperTask != null) {
+            wallpaperTask.cancel(false);
+            wallpaperTask = null;
+        }
         if (dynamicWallpaper != null) dynamicWallpaper.setVideo("");
-        ThemeState.removeListener(this);
+        if (hub != null) hub.pauseUi(this);
         if (appRepo != null) appRepo.stop();
         main.removeCallbacksAndMessages(null);
         super.onDestroy();
@@ -575,10 +355,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         navDimLayer.setVisibility(View.GONE);
         stage.addView(navDimLayer, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        /* v2.6.2：冷启动时 applyWallpaper() 跑在 buildUi() **之前**（那时这两层还不存在），
-         * 所以这里用已经算好的 topLum 补一次可见性，否则死区遮罩永远不显示。 */
-        applyTopLuma(topLum);
 
         /* 主页。v2.2.0：顶栏实例由这里创建并挂到 stage，HomeScreen 只持引用刷数据。 */
         statusBar = new StatusBar(this);
@@ -629,20 +405,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
             }
 
             public void onOpenApp(String pkg, String label) {
-                lastUserJumpMs = SystemClock.elapsedRealtime();
                 launchPkg(pkg, label);
-            }
-
-            public void onSearch() {
-                openApp(Apps.ALL[0]);   // 高德
-            }
-
-            public void onGoHome() {
-                startAmapRoute(true);
-            }
-
-            public void onGoCompany() {
-                startAmapRoute(false);
             }
 
             public void onMusicToggle() {
@@ -671,14 +434,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 refreshWeather(true);
             }
 
-            /** 极简导航卡的 X：给高德发 10010 结束导航。 */
-            public void onExitNav() {
-                io.github.ybshayu.ns.data.AmapControl.exitNavigation(HomeActivity.this);
-                hub.logPublic("NAV", "用户点 X → 发送 10010 结束高德导航");
-                hub.clearNavigation();   // 立刻收起导航态，不等 30 秒过期
-                toast("已退出导航");
-            }
-
             public boolean onToggle(int which, boolean on) {
                 return onConnToggle(which, on);
             }
@@ -699,9 +454,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         stage.addView(home, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        /* 内页 */
-        buildPages();
-
         stage.addView(statusBar, Ui.flpm(FrameLayout.LayoutParams.MATCH_PARENT, StatusBar.HEIGHT,
                 Gravity.TOP, 0, 0, 0, 0));
 
@@ -718,7 +470,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         stage.addView(quickPanel, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        home.attachControls(stage,pages[PAGE_APPS]);
+        home.attachControls(stage);
         /* toast */
         toast = Ui.shadowText(this, "", 15, Palette.TX, false);
         toast.setBackground(Ui.glass(13f, 0xEB080A0F, 0x28FFFFFF));
@@ -730,29 +482,36 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM, 0, 0, 0, 200));
     }
 
-    private void buildPages() {
-        Page.Host host = new Page.Host() {
-            public void onBack() {
-                showPage(-1);
-            }
+    private final Page.Host pageHost = new Page.Host() {
+        public void toast(String msg) { HomeActivity.this.toast(msg); }
+        public android.view.ViewGroup overlayHost() { return stage; }
+    };
 
-            public void toast(String msg) {
-                HomeActivity.this.toast(msg);
-            }
+    // Construct each secondary screen once, below the shared status and control layers.
+    Page ensurePage(int index) {
+        if (pages[index] != null) return pages[index];
+        Page page;
+        switch (index) {
+            case PAGE_APPS: page = createAppsPage(); break;
+            case PAGE_WALLPAPER: page = createWallpaperPage(); break;
+            case PAGE_SETTINGS: page = createSettingsPage(); break;
+            default: throw new IllegalArgumentException("Unknown page " + index);
+        }
+        pages[index] = page;
+        page.setHost(pageHost);
+        page.setVisibility(View.GONE);
+        Ui.retintText(page, Palette.TX, Palette.pageTxt());
+        Ui.retintCards(page, Palette.card(), Palette.CARD_BD);
+        stage.addView(page, stage.indexOfChild(statusBar),
+                new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT));
+        if (index == PAGE_SETTINGS) refreshHomeLockDesc();
+        return page;
+    }
 
-            public android.view.ViewGroup overlayHost() {
-                return stage;
-            }
-        };
-
-        final AppsPage ap = new AppsPage(this, appRepo, prefs, home.windowGlass());
-        final WallpaperPage wp = new WallpaperPage(this);
-        final SettingsPage stp = new SettingsPage(this);
-
-        pages[PAGE_APPS] = ap;
-        pages[PAGE_WALLPAPER] = wp;
-        pages[PAGE_SETTINGS] = stp;
-
+    private AppsPage createAppsPage() {
+        AppsPage ap = new AppsPage(this, appRepo, prefs, home.windowGlass());
+        home.attachDrawer(ap);
         ap.setListener(new AppsPage.Listener() {
             public void onDrawerDrag(String pkg) { stage.drawerDrag(pkg); }
 
@@ -764,7 +523,11 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 home.refreshApps();
             }
         });
+        return ap;
+    }
 
+    private WallpaperPage createWallpaperPage() {
+        WallpaperPage wp = new WallpaperPage(this);
         wp.bind(prefs);
         wp.setListener(new WallpaperPage.Listener() {
             public void onCoverPicked(String path) {
@@ -772,34 +535,31 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 showPage(-1);
             }
             public void onWallpaperChanged() {
-                applyWallpaper(true);
+                applyWallpaper();
             }
 
             public void onModeChanged(int mode) {
                 manualNight = null;
-                applyWallpaper(true);
+                applyWallpaper();
             }
 
             public void toast(String msg) {
                 HomeActivity.this.toast(msg);
             }
         });
+        return wp;
+    }
 
+    private SettingsPage createSettingsPage() {
+        SettingsPage stp = new SettingsPage(this);
         stp.bind(prefs);
-        /* v1.0.2 第 6 项：锁定行副文字首次填充（构造期 home 尚未建好，只能延后）。 */
-        stp.post(new Runnable() {
-            public void run() {
-                refreshHomeLockDesc();
-            }
-        });
         stp.setListener(new SettingsPage.Listener() {
             public void onColorsChanged() {
                 applyColors();
             }
 
-            /** v2.4.4：两个「显示导航信息」开关，改完立刻生效。 */
-            public void onNavInfoChanged() {
-                refresh();
+            public void onNavDimChanged() {
+                applyNavDim();
             }
 
             /** v1.0.2 第 6 项：主页锁定开关变化即刻生效。 */
@@ -829,7 +589,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
             public void onWeatherCity(int adcode, String name) {
                 if (hub.weather() == null) return;
                 hub.weather().setManualCity(adcode, name);
-                toast(adcode == 0 ? "天气城市：自动定位" : "天气城市：" + name);
+                toast(adcode == 0 ? "天气城市：按 IP 估算" : "天气城市：" + name);
             }
 
             public void onWeatherRefresh() {
@@ -840,16 +600,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                 HomeActivity.this.toast(msg);
             }
         });
-
-        for (Page p : pages) {
-            p.setHost(host);
-            p.setVisibility(View.GONE);
-            stage.addView(p, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        }
-
-        /* toast 要在最上层 */
-        if (toast != null) toast.bringToFront();
+        return stp;
     }
 
     private void openDesktop() {
@@ -858,64 +609,28 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         showPage(-1);
     }
 
-    private void showPage(int index) {
+    void showPage(int index) {
         if (home != null && index >= 0) home.dismissMenu();
+        if (index >= 0) ensurePage(index);
+        Page previous = current < 0 ? null : pages[current];
         current = index;
         /* 快捷面板只属于首页：进内页/回首页都收起，scrim 不残留挡触摸 */
         if (quickPanel != null && quickPanel.isShowing()) quickPanel.dismiss();
         for (int i = 0; i < pages.length; i++) {
-            pages[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
+            if (pages[i] != null) pages[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
         }
         home.setVisibility(index < 0 ? View.VISIBLE : View.GONE);
         home.running(index < 0 && wallpaperResumed && !screenBlank);
         updateWallpaperPlayback();
         /* v2.2.0：顶栏页面高亮 + 极简页浅底适配。 */
         updateTopbarTheme();
-        // 离开应用页时结束拖动、收起菜单并清除搜索。
-        if (index != PAGE_APPS && pages[PAGE_APPS] instanceof AppsPage) {
-            ((AppsPage) pages[PAGE_APPS]).dismissOverlays();
-        }
-        // 壁纸页的删除确认 / 文件选择器同理
-        if (index != PAGE_WALLPAPER && pages[PAGE_WALLPAPER] instanceof WallpaperPage) {
-            ((WallpaperPage) pages[PAGE_WALLPAPER]).dismissOverlays();
-        }
-        // 设置页的城市选择 / 网络诊断浮层
-        if (index != PAGE_SETTINGS && pages[PAGE_SETTINGS] instanceof SettingsPage) {
-            ((SettingsPage) pages[PAGE_SETTINGS]).dismissOverlays();
-        }
+        if (previous != null && (index < 0 || previous != pages[index])) previous.dismissOverlays();
         if (index >= 0 && toast != null) toast.bringToFront();
         refresh();
     }
 
-    /**
-     * v2.2.0：顶栏跟随当前页面刷三件事。
-     * 1) 当前页高亮（内页索引 / 主页 -1）；
-     * 2) 极简页昼间是浅色纸底 → 文字转深色，否则白字看不见；
-     * 3) 昼夜图标跟随 ThemeState（车灯自动切换也会走到这里）。
-     */
-    /**
-     * v2.5.0：判断壁纸**顶部带**（顶栏所在的那一条）够不够亮，亮则文字切深色。
-     *
-     * <p>用 WCAG 相对亮度而不是 (R+G+B)/3：三元平均对蓝天、绿植这类偏色画面判断偏差极大
-     * （业界实测两份判据在 240 张样图上只有一半结论相同）。取 **P90** 而不是平均值 ——
-     * 文字可能正好压在最亮的一小块上，平均值会被大片暗区拉低。
-     *
-     * <p>阈值 0.32：白字在亮度 0.32 的背景上对比度只有 1.05/0.37 ≈ 2.8:1，
-     * 低于 WCAG 正常文字 4.5:1 的要求；而深色字（L≈0.02）在同样背景上是 5.0:1，够用。
-     */
-    /**
-     * 采样壁纸**顶部带**（设计坐标 y 0~72，正好是顶栏那一条）的 P95 亮度。
-     *
-     * <p>为什么不取全屏、也不取平均：
-     * <ul>
-     *   <li>只有顶栏与导航区是直接压在壁纸上的，卡片区都有玻璃底</li>
-     *   <li>顶栏只占 y 0~60，混入下面的内容会把亮区稀释</li>
-     *   <li>取 P95 而不是均值 —— 文字可能正压在最亮的一小块上，均值会被大片暗区拉低</li>
-     * </ul>
-     *
-     * @return 0~255 的 sRGB 亮度（**未**叠加 22% 全局压暗）
-     */
-    private double topBandV(Bitmap bmp) {
+    /** Sample the top tenth only, once on the decoding thread. */
+    private static double topBandV(Bitmap bmp) {
         if (bmp == null || bmp.getWidth() <= 0 || bmp.getHeight() <= 0) return 0;
         int w = bmp.getWidth(), h = bmp.getHeight();
         int bandH = Math.max(1, (int) (h * 72f / 720f));
@@ -939,51 +654,6 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         return vals[idx];
     }
 
-    /**
-     * v2.7.4：按"屏幕上真实看到的背景亮度"决定顶栏补黑多少、导航区大字用什么颜色。
-     *
-     * <p>这里是上一版最大的错：采样用的是原始位图，而 {@code WallpaperView.drawCustom()}
-     * 会给自定义壁纸全局压 22% 黑 —— 于是浅灰壁纸被判成"亮"，配了深色字，
-     * 实际背景却已经是 L≈0.09（深色），深字对比度只有 2.15:1，糊成一团。
-     * 现在先乘 0.78 还原成屏幕上的亮度再判断。
-     *
-     * <p>顶栏不再"猜"字色：**永远白字**，背景不够就补一层黑渐变把它压到 118 以下。
-     * 这样任何壁纸都成立，也不用再给白字配阴影（阴影才是"发虚"的来源）。
-     */
-    private void applyTopLuma(double rawV) {
-        topLum = rawV;
-        if (wallpaper == null) return;      // buildUi 之前还可能没有壁纸层
-        if (wallpaper.isDynamic()) {
-            wallpaper.setTopScrim(0.58f);
-            topBright = false;
-            return;
-        }
-        boolean custom = wallpaper.isCustom();
-        double seen = custom ? rawV * CUSTOM_SCRIM : 0;
-
-        /* 顶栏：白字，背景不足就补黑 */
-        double a = 0;
-        if (seen > SCRIM_TARGET_V) a = 1.0 - SCRIM_TARGET_V / seen;
-        if (a > SCRIM_MAX) a = SCRIM_MAX;
-        if (a < 0.02) a = 0;
-        if (wallpaper != null) wallpaper.setTopScrim((float) a);
-
-        /* 导航区大字：白字 / 深字在 128 处对比度相等，按它分流 */
-        topBright = seen > DARK_TEXT_V;
-
-        android.util.Log.d("TOPLUMA", "raw=" + String.format(java.util.Locale.US, "%.0f", rawV)
-                + " seen=" + String.format(java.util.Locale.US, "%.0f", seen)
-                + " scrim=" + String.format(java.util.Locale.US, "%.2f", a)
-                + " navDark=" + topBright);
-    }
-
-    /**
-     * v2.6.0：导航中压暗壁纸（设置页「导航时压暗壁纸」开关）。
-     *
-     * <p>定位要说清楚：这层**不是**用来保证可读性的（那是 applyTopLuma 的活），
-     * 只是导航时把背景压暗、减少干扰。所以是平铺 30% 黑而不是渐变。
-     * 层级在 stage 里紧跟壁纸之后，内页/顶栏 全在它上面，天然不受影响。
-     */
     private void applyNavDim() {
         if (navDimLayer == null) return;
         boolean want = hub != null && hub.navigating() && prefs != null && prefs.getNavDim();
@@ -1004,125 +674,36 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         }
     }
 
-    /**
-     * v1.0.2 第 3 项：按**导航文字所在区域**（设计坐标 x 347~1254、y 68~204 的导航条带）
-     * 采样壁纸亮度，决定主/副导航文字用浅色还是深色。
-     *
-     * <p>与顶栏采样的差别：顶栏只看最上面 72px；导航大字压在 y 68~204 的中部条带上，
-     * 明暗混杂壁纸经常"上暗下亮"，用顶栏结果判导航字会判反。缓存进 navBandLum，
-     * 只在壁纸变化（applyWallpaper）时重算一次——滚动/布局不触发重复运算。
-     *
-     * @return true = 条带偏亮，导航文字应用深色
-     */
-    private boolean navBandBright(Bitmap bmp) {
-        if (bmp == null || bmp.getWidth() <= 0 || bmp.getHeight() <= 0) return false;
-        int w = bmp.getWidth(), h = bmp.getHeight();
-        /* 设计坐标 1280×720 → 位图比例。导航条带与第二行车道/电子眼都在上半屏，
-         * 用同一份结果（规范：主副导航文字一起判）。 */
-        int x0 = (int) (w * 347f / 1280f), x1 = (int) (w * 1254f / 1280f);
-        int y0 = (int) (h * 68f / 720f), y1 = (int) (h * 220f / 720f);
-        int stepX = Math.max(1, (x1 - x0) / 48), stepY = Math.max(1, (y1 - y0) / 12);
-        double[] vals = new double[600];
-        int n = 0;
-        for (int y = y0; y < y1 && n < vals.length; y += stepY) {
-            for (int x = x0; x < x1 && n < vals.length; x += stepX) {
-                int c = bmp.getPixel(x, y);
-                vals[n++] = 0.2126 * ((c >> 16) & 0xFF)
-                        + 0.7152 * ((c >> 8) & 0xFF)
-                        + 0.0722 * (c & 0xFF);
-            }
-        }
-        if (n == 0) return false;
-        /* P95：文字可能正好压在条带最亮的一小块上，均值会被大片暗区拉低。 */
-        java.util.Arrays.sort(vals, 0, n);
-        double p95 = vals[Math.min(n - 1, (int) (n * 0.95))];
-        double seen = wallpaper.isCustom() ? p95 * CUSTOM_SCRIM : p95;
-        return seen > DARK_TEXT_V;
-    }
-
-    private void updateTopbarTheme() {
+    void updateTopbarTheme() {
         if (statusBar == null) return;
         statusBar.setActive(current);
         // 首页由 HomeScreen 绘制顶栏，封面保持全屏。
         statusBar.setVisibility(current < 0 ? View.GONE : View.VISIBLE);
-        /* v2.2.3：顶栏昼夜图标必须和**壁纸同一判据**（effectiveNight 含时段兜底）。
-         * 原来读 ThemeState.isNight()——它只认车灯/手动，车里没接诊断线时恒为 false，
-         * 于是壁纸已经是星空、图标还挂着太阳，两套判据打架。 */
-        boolean night = effectiveNight();
-        statusBar.setNight(night);
-        /* v1.0.2 第 3 项：导航区大字改按**导航条带**自身的亮度分流（缓存值）。
-         * 原来复用顶栏采样——明暗混杂壁纸上"上暗下亮"时会判反。 */
-
+        statusBar.setNight(effectiveNight());
     }
 
     /* ================= 数据刷新 ================= */
 
-    /**
-     * v1.9.29：合并刷新请求。
-     *
-     * <p>导航中 10001/10019/60073/13011 合计约 10 条/秒，每个回调都直接 refresh()
-     * 会把主线程占满。这里 80ms 内只保留一次，且用 postDelayed 让同一批广播先到齐。
-     */
-    private void requestRefresh() {
-        if (screenBlank || refreshPending) return;
-        refreshPending = true;
-        main.postDelayed(refreshTask, 80);
+    @Override public void onDataChanged(int fields) {
+        if (screenBlank || !wallpaperResumed) return;
+        if ((fields & UiUpdates.ROAD) != 0 && hub.lights() != lastLightsForManual) {
+            lastLightsForManual = hub.lights();
+            manualNight = null;
+            applyWallpaper();
+        }
+        refresh(fields);
     }
 
-    /**
-     * 回家/公司。<b>v2.1.3：按用户要求改为“点一下就拉起高德车机版，
-     * 并在高德里自动开始回家/公司导航”。</b>
-     *
-     * <p>流程：openApp 拉起高德 → 900ms 后发 10045→10040（AmapControl，
-     * 已不含 10031）。先拉起再发的原因：高德的协议接收器是运行时动态注册的，
-     * 高德进程冷启动头一秒广播会丢；先拉起最稳。
-     *
-     * <p>不再发 10031（GoBackground）、不再自动回桌面——用户要留在高德里看导航。
-     * 保留 1.5 秒防抖（2026-10-25 实车出现过 216ms 双击）与 25 秒失败提示。
-     */
-    private void startAmapRoute(final boolean home) {
-        long now = SystemClock.elapsedRealtime();
-        if (now - lastRoutePressMs < 1500) return;
-        lastRoutePressMs = now;
-        final int token = ++routeToken;
-        final long before = hub.guide.updatedMs;
-        toast(home ? "正在导航回家" : "正在导航去公司");
-        hub.logPublic("NAV", (home ? "回家" : "公司")
-                + " → 拉起高德车机版 + 900ms 后发 10045/10040");
-        openApp(io.github.ybshayu.ns.data.Apps.ALL[0]);
-        main.postDelayed(new Runnable() {
-            public void run() {
-                if (token != routeToken) return;
-                if (home) io.github.ybshayu.ns.data.AmapControl.startHomeNavigation(HomeActivity.this);
-                else io.github.ybshayu.ns.data.AmapControl.startCompanyNavigation(HomeActivity.this);
-            }
-        }, 900);
-        main.postDelayed(new Runnable() {
-            public void run() {
-                if (token != routeToken) return;
-                DataHub.Guide g = hub.guide;
-                /* 巡航时 routeRemainDis 恒为 -1；导航中有正数。只看这一项即可，
-                 * icon 在直行段可能是 0，不能拿来判失败。 */
-                boolean started = g.updatedMs > before && g.routeRemainDis > 0;
-                if (!started) toast("未发起导航：请确认高德已设置家/公司地址");
-            }
-        }, 25000);
-    }
-
-    /**
-     * 把桌面任务拉回前台（API 19 可用）。先试 ActivityManager.moveTaskToFront，
-     * 失败再 startActivity；两者都是幂等的，桌面已在前台时不会多开实例。
-     *
-     * <p>v2.1.5：用户刚主动跳去别的应用（点回家/公司、点应用图标）时不抢——
-     * 开机窗口内的 8/20/35 秒复位只用来对付车机自带高德的开机自启，
-     * 不能把用户自己打开的导航顶掉（v2.1.3 明确要求「人留在高德里看导航」）。
-     */
+    /** Never interrupt an app the user has just opened. */
     private void bringToFront() {
-        if (SystemClock.elapsedRealtime() - lastUserJumpMs < 90000) return;
+        if (wallpaperResumed || (lastUserJumpMs > 0 && SystemClock.elapsedRealtime() - lastUserJumpMs < 90000)) return;
         try {
             android.app.ActivityManager am = (android.app.ActivityManager)
                     getSystemService(ACTIVITY_SERVICE);
-            if (am != null) am.moveTaskToFront(getTaskId(), 0);
+            if (am != null) {
+                am.moveTaskToFront(getTaskId(), 0);
+                return;
+            }
         } catch (Throwable ignored) {
         }
         try {
@@ -1135,22 +716,28 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         }
     }
 
-    private void refresh() {
-        if (screenBlank || home == null) return;
-        long t0 = SystemClock.elapsedRealtime();
-        home.refresh();
-        applyNavDim();
+    void refresh() { refresh(UiUpdates.ALL); }
 
-        if (pages[PAGE_SETTINGS] != null && pages[PAGE_SETTINGS].getVisibility() == View.VISIBLE) {
+    private void refresh(int fields) {
+        if (screenBlank || home == null) return;
+        boolean measure = flightLog.isLogEnabled();
+        long t0 = measure ? SystemClock.elapsedRealtime() : 0;
+        home.refresh(fields);
+        if ((fields & UiUpdates.ROAD) != 0) applyNavDim();
+
+        if ((fields & UiUpdates.WEATHER) != 0 && current == PAGE_SETTINGS && pages[PAGE_SETTINGS] != null) {
             ((SettingsPage) pages[PAGE_SETTINGS]).setWeatherState(weatherStateText());
         }
 
-        /* v1.9.29 性能观测：60 秒一条，只有飞行日志开启时才落盘。 */
-        long dt = SystemClock.elapsedRealtime() - t0;
+        if (!measure) {
+            if (perfCount != 0) perfLastLog = perfCount = perfSum = perfMax = 0;
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        long dt = now - t0;
         perfCount++;
         perfSum += dt;
         if (dt > perfMax) perfMax = dt;
-        long now = SystemClock.elapsedRealtime();
         if (perfLastLog == 0) perfLastLog = now;
         if (now - perfLastLog >= 60000) {
             hub.logPublic("PERF", "refresh " + perfCount + " 次 · 平均 "
@@ -1168,8 +755,9 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         String city = w.usable() ? w.city : "";
         String head = prefs.getWeatherManualAdcode() > 0
                 ? "手动 · " + prefs.getWeatherManualName()
-                : (city.length() > 0 ? "自动定位 · " + city : "自动定位");
+                : (city.length() > 0 ? "IP 估算 · " + city : "按 IP 估算");
         if (w.usable()) {
+            if (!w.ageLabel().isEmpty()) return head + " · " + w.temp + "° " + w.text + " · " + w.ageLabel();
             String t = w.reportTime != null && w.reportTime.length() >= 16
                     ? w.reportTime.substring(11, 16) : "";
             return head + " · " + w.temp + "° " + w.text + (t.length() > 0 ? " · " + t + " 更新" : "");
@@ -1191,18 +779,9 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
 
     private void updateClock() {
         Calendar c = Calendar.getInstance();
+        clockMinute = c.getTimeInMillis() / 60000L;
         String hhmm = pad(c.get(Calendar.HOUR_OF_DAY)) + ":" + pad(c.get(Calendar.MINUTE));
         home.updateClock(hhmm, dateOnlyOf(c), weekOf(c));
-        for (Page p : pages) {
-            if (p != null) p.setClock(hhmm);
-        }
-    }
-
-    /** "10月14日 周三"——顶栏时间下面那一行。 */
-    private static String weekdayOf(Calendar c) {
-        String[] W = {"日", "一", "二", "三", "四", "五", "六"};
-        return (c.get(Calendar.MONTH) + 1) + "月" + c.get(Calendar.DAY_OF_MONTH) + "日 周"
-                + W[c.get(Calendar.DAY_OF_WEEK) - 1];
     }
 
     /** 只取"10月14日"——信息页式主页的日期行不带星期（星期已在前一行）。 */
@@ -1222,152 +801,82 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
 
     /* ================= 壁纸与昼夜 ================= */
 
-    /**
-     * 手动切换昼夜。
-     *
-     * <p>点左上角品牌字"NiSA"**直接翻转昼夜壁纸**，不进入自动循环档。
-     * 翻转立即生效并记录一次"手动覆盖"，避免本项目的时段规则立即把它改回去。
-     *
-     * <p>**大灯变化仍然照常驱动昼夜**：`manualNight` 会在灯光字节变化时被清掉，
-     * 即"手动切一次，直到大灯真的变"。
-     */
     private void toggleDayNight() {
-        /* v2.2.3：翻转的基准必须是**用户当前看到的那个状态**（effectiveNight），
-         * 不能是 ThemeState.isNight()——后者与壁纸可能不一致，会导致"点一下没反应"。 */
         boolean night = !effectiveNight();
         manualNight = night;
         if (prefs.getWallpaperMode() != Prefs.WP_AUTO) {
             prefs.setWallpaperMode(Prefs.WP_AUTO);
-            ((WallpaperPage) pages[PAGE_WALLPAPER]).refreshMode();
+            if (pages[PAGE_WALLPAPER] != null) ((WallpaperPage) pages[PAGE_WALLPAPER]).refreshMode();
         }
-        // A scheduled or forced wallpaper can differ from ThemeState at startup.
-        // Its first toggle may be a no-op for ThemeState, but still changes the UI.
-        if (!ThemeState.setNight(night)) onThemeChanged(night);
+        applyWallpaper();
         statusBar.pulseDayNight();
         toast(night ? "已切换：夜间模式" : "已切换：日间模式");
     }
 
-    /**
-     * 有效昼夜：模式优先，自动时看车灯。
-     *
-     * 判据是「诊断通道的灯光字节有没有数据」——实车验证过这条通道（每 2 秒轮询，
-     * 只有 0/1 两个值，本身就是昼夜标志）。**不能用 illKnown**：车辆 ILL 回调
-     * 实车全程没推送过，靠它判断会退化成"只按时间切"，开着大灯也不变夜间。
-     * 车灯通道完全没数据时（比如没接诊断线）才退回时段。
-     */
+    // Manual selection, confirmed lights, then local time.
     private boolean effectiveNight() {
         int mode = prefs.getWallpaperMode();
         if (mode == Prefs.WP_DAY) return false;
         if (mode == Prefs.WP_NIGHT) return true;
-        if (manualNight != null) return manualNight;   // 方控刚手动切过，先听它的
-        if (hub.car.lights >= 0 || hub.car.illKnown) return ThemeState.isNight();
+        if (manualNight != null) return manualNight;
+        if (hub.lights() >= 0) return hub.lights() != 0;
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         return hour >= 18 || hour < 6;
     }
 
-    // Only decode the active day/night slot. A new selection invalidates earlier results.
-    private void selectBuiltin(final BuiltinWallpaper item) {
-        if (item == selectedBuiltin) return;
-        if (loadBuiltin != null) loadBuiltin.cancel(false);
-        selectedBuiltin = item;
-        builtinBitmap = null;
-        loadBuiltin = null;
-        if (item == null) return;
-        loadBuiltin = new AsyncTask<Void, Void, Bitmap>() {
+    // One active slot, with at most one outstanding request. Keep the previous frame
+    // on screen until its replacement is decoded. Switching back cancels stale work.
+    private void applyWallpaper() {
+        final boolean night = effectiveNight();
+        wallpaperNight = night;
+        if (Palette.setNight(night)) applyColors();
+        updateTopbarTheme();
+        final String video = prefs.getWallpaperVideo(night);
+        final boolean dynamic = video.length() != 0;
+        final String path = dynamic ? DynamicWallpaperStore.coverPath(video) : prefs.getWallpaperImage(night);
+        final BuiltinWallpaper fallback = prefs.getBuiltin(night);
+        final String key = (dynamic ? "video:" : "image:") + path + "|" + fallback.file;
+        if (key.equals(requestedWallpaper)) return;
+        if (wallpaperTask != null) wallpaperTask.cancel(false);
+        requestedWallpaper = key;
+        dynamicWallpaper.setVideo(video);
+        if (key.equals(shownWallpaper)) {
+            wallpaperTask = null;
+            return;
+        }
+        final android.content.Context app = getApplicationContext();
+        wallpaperTask = new AsyncTask<Void, Void, Bitmap>() {
+            private float scrim;
             @Override protected Bitmap doInBackground(Void... unused) {
-                return item.screen(getApplicationContext());
+                if (isCancelled()) return null;
+                Bitmap picture = BuiltinWallpaper.fromFile(app, path);
+                if (isCancelled()) return null;
+                if (picture == null) picture = fallback.screen(app);
+                if (picture != null && !isCancelled()) {
+                    double luminance = dynamic ? 0 : topBandV(picture) * CUSTOM_SCRIM;
+                    if (dynamic) scrim = .58f;
+                    else if (luminance > SCRIM_TARGET_V) {
+                        scrim = (float)Math.min(SCRIM_MAX, 1.0 - SCRIM_TARGET_V / luminance);
+                    }
+                }
+                return picture;
             }
-            @Override protected void onPostExecute(Bitmap result) {
-                if (loadBuiltin != this) return;
-                loadBuiltin = null;
-                builtinBitmap = result;
-                applyWallpaper(false);
+            @Override protected void onPostExecute(Bitmap picture) {
+                if (wallpaperTask != this) return;
+                wallpaperTask = null;
+                if (picture == null) { requestedWallpaper = null; return; }
+                shownWallpaper = key;
+                wallpaper.setCustom(picture);
+                wallpaper.setTopScrim(scrim);
+                home.wallpaper(picture, wallpaper);
             }
         };
-        loadBuiltin.execute();
-    }
-
-    private void applyWallpaper(boolean reload) {
-        boolean night = effectiveNight();
-
-        /* 极简页的面板色跟壁纸同源：昼夜一变就重建三张卡
-         * （MinimSkin 色值在构造期读取，重建即重刷）。 */
-        if (lastMinimNight == null || lastMinimNight != night) {
-            lastMinimNight = night;
-            io.github.ybshayu.ns.ui.minim.MinimSkin.setNight(night);
-
-        }
-
-        if (reload) {
-            String wantDay = wallpaperImagePath(false);
-            String wantNight = wallpaperImagePath(true);
-            if (!wantDay.equals(loadedDayPath)) {
-                loadedDayPath = wantDay;
-                dayBmp = decode(wantDay);
-            }
-            if (!wantNight.equals(loadedNightPath)) {
-                loadedNightPath = wantNight;
-                nightBmp = decode(wantNight);
-            }
-        }
-
-        /* v2.7.4：顺序必须是「先定壁纸类型 → 再采样」。
-         * 上一版采样在 setCustom 之前，wallpaper.isCustom() 还是上一个状态，
-         * 而自定义图要多乘 0.78（全局压暗）—— 判据会整体偏亮一档。 */
-        Bitmap custom = night ? nightBmp : dayBmp;
-        String video = prefs.getWallpaperVideo(night);
-        boolean useVideo = video.length() > 0;
-        wallpaper.setDynamic(useVideo);
-
-        if (dynamicWallpaper != null) dynamicWallpaper.setVideo(useVideo ? video : "");
-        boolean hasCustom = custom != null && !custom.isRecycled();
-        selectBuiltin(!useVideo && !hasCustom ? prefs.getBuiltin(night) : null);
-        if (!hasCustom) custom = builtinBitmap;
-        hasCustom = custom != null;
-        wallpaper.setCustom(custom);
-        if (home != null) home.wallpaper(custom, wallpaper);
-        applyTopLuma(hasCustom ? topBandV(custom) : 0);
-        /* v1.0.2 第 3 项：导航条带亮度单独采样并缓存——换壁纸/昼夜切换才重算。 */
-        navBandLum = hasCustom ? navBandBright(custom) : false;
-        updateTopbarTheme();   // 导航区大字立刻跟上
-    }
-
-    private String wallpaperImagePath(boolean night) {
-        String video = prefs.getWallpaperVideo(night);
-        return video.length() > 0 ? DynamicWallpaperStore.coverPath(video) : prefs.getWallpaperImage(night);
+        wallpaperTask.execute();
     }
 
     private void updateWallpaperPlayback() {
         if (dynamicWallpaper != null) dynamicWallpaper.setPlaybackAllowed(!screenBlank && wallpaperResumed
                 && current < 0 && home != null && home.pageIndex() != 2);
-    }
-
-    private static Bitmap decode(String path) {
-        if (path == null || path.length() == 0) return null;
-        try {
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(path, o);
-            if (o.outWidth <= 0) return null;
-            int s = 1;
-            while (Math.max(o.outWidth, o.outHeight) / s > 2400) s *= 2;
-            BitmapFactory.Options o2 = new BitmapFactory.Options();
-            o2.inSampleSize = s;
-            return BitmapFactory.decodeFile(path, o2);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    @Override
-    public void onThemeChanged(boolean night) {
-        /* v2.1.0：灯光/系统把主题切到与手动覆盖相反的状态时，手动覆盖立即让位，
-         * 不再等 tick 的 1 秒检查。 */
-        if (manualNight != null && manualNight.booleanValue() != night) {
-            manualNight = null;
-        }
-        applyWallpaper(false);
-        applyColors();   // 昼夜可能换了另一套用户配色
     }
 
     /* ================= 用户配色 ================= */
@@ -1404,6 +913,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
      */
     private boolean onConnToggle(int which, boolean on) {
         if (hub == null || hub.connectivity() == null) return false;
+        if (which != StatusBar.TOGGLE_WIFI && which != StatusBar.TOGGLE_BLUETOOTH) return false;
         boolean wifi = which == StatusBar.TOGGLE_WIFI;
         boolean ok;
         try {
@@ -1420,7 +930,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
     /** 按包名启动；空包名 = 未安装，本应用 = 跳到设置页。 */
     private void launchPkg(String pkg, String label) {
         if (pkg == null || pkg.length() == 0) {
-            toast(label + " 未安装（开发中）");
+            toast(label + " 未安装");
             return;
         }
         if (pkg.equals(getPackageName())) {
@@ -1429,20 +939,10 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         }
         if (AppRepo.launch(this, pkg)) {
             // Some head units omit onUserLeaveHint for explicit app launches.
-            leftForApp = true;
+            userLeftDesktop();
         } else {
             toast("打开 " + label + " 失败");
         }
-    }
-
-    private void launchApp(Apps.App a) {
-        launchPkg(a.pkg, a.name);
-    }
-
-    private void openApp(Apps.App a) {
-        /* v2.1.5：用户主动打开应用 → 记一笔，开机窗口内的复位要让路。 */
-        lastUserJumpMs = SystemClock.elapsedRealtime();
-        launchApp(a);
     }
 
     /**
@@ -1468,9 +968,7 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
                     if (home != null && home.dismissMenu()) return true;
                     if (current < 0 && home != null && home.closePlayer()) return true;
                     if (quickPanel!=null && quickPanel.isShowing()){quickPanel.dismiss();return true;}
-                    if (current==PAGE_APPS && ((AppsPage)pages[current]).closeTop()) return true;
-                    if (current==PAGE_SETTINGS && ((SettingsPage)pages[current]).closeTop()) return true;
-                    if (current==PAGE_WALLPAPER && ((WallpaperPage)pages[current]).closeTop()) return true;
+                    if (current >= 0 && pages[current].closeTop()) return true;
                     if (current >= 0) showPage(-1);
                     return true;   // HOME 应用不吃返回键
                 case KeyEvent.KEYCODE_MENU:
@@ -1500,28 +998,8 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
         }
     }
 
-    private static final int EDGE_PX = 48;     // 屏幕坐标下的边缘触发带
-    private static final int SWIPE_MIN = 90;   // 触发所需的最小横向位移
-
-    private float edgeDownX, edgeDownY;
-    private int edgeSide;                      // 0 无 / 1 左边缘 / 2 右边缘
-    private boolean edgeFired;
-
-    private boolean gestureStartedHere;
-    private float pageDownX, pageDownY;
-    /** v2.9.2：DOWN 时的绝对坐标。MOVE 里 ev.getRawX() 已经是当前点，不能拿来
-     * 判"DOWN 落在哪"，必须存一份。应用条让路判定用它。 */
-    private float rawDownX;
-    private boolean pageFired;
-    /** 手势用的屏幕宽度（阈值都按它的比例算），见 dispatchTouchEvent 里的说明。 */
-    private float gestureW;
-    /* v1.0.2 第 1 项：两侧上滑快捷面板。起点落在左右两侧加宽触发带（设计宽 15%）
-     * 内、竖向主导上滑超过屏高 14% 就弹出面板。与翻页/边缘横滑靠方向支配互斥，
-     * 不存在同一手势两条件同时满足的歧义态。 */
-    private boolean quickFired;
-    private static final float QUICK_BAND_FRAC = 0.15f;   // 触发带 = 屏宽 15%
-    private static final float QUICK_DY_FRAC = 0.14f;     // 上滑距离 = 屏高 14%
-    private static final float QUICK_H = 720f;            // 设计高（竖向阈值分母）
+    private final PageSwipe swipe = new PageSwipe();
+    private boolean swipeConsumed;
 
     // End the original press before navigating, even if the destination hides it.
     // Otherwise a pending long-press callback can open the old page's menu.
@@ -1539,187 +1017,52 @@ public class HomeActivity extends Activity implements ThemeState.Listener {
             if (action == android.view.MotionEvent.ACTION_UP) setScreenBlank(false);
             return true;
         }
-        // Some old input drivers do not preserve downTime across one swipe.
-        if (action == android.view.MotionEvent.ACTION_DOWN || action == android.view.MotionEvent.ACTION_CANCEL
-                || action == android.view.MotionEvent.ACTION_UP
-                || action == android.view.MotionEvent.ACTION_POINTER_DOWN) gestureStartedHere = false;
-        if (stage != null && stage.transferring()) return super.dispatchTouchEvent(ev);
-        if (home != null && (home.hasMenu() || home.draggingApps())) return super.dispatchTouchEvent(ev);
-        if (current < 0 && home != null && home.ownsPlayerGesture()) return super.dispatchTouchEvent(ev);
-        if (current==PAGE_APPS && ((AppsPage)pages[current]).hasOverlay()) return super.dispatchTouchEvent(ev);
-        if (current==PAGE_SETTINGS && ((SettingsPage)pages[current]).hasOverlay()) return super.dispatchTouchEvent(ev);
-        if (current==PAGE_WALLPAPER && ((WallpaperPage)pages[current]).hasOverlay()) return super.dispatchTouchEvent(ev);
-        int w = getWindow() != null && getWindow().getDecorView() != null
-                ? getWindow().getDecorView().getWidth() : 0;
-        switch (ev.getActionMasked()) {
-            case android.view.MotionEvent.ACTION_DOWN:
-                edgeSide = 0;
-                edgeFired = false;
-                pageFired = false;
-                quickFired = false;
-                gestureStartedHere = wallpaperResumed;
-                pageDownX = ev.getX();
-                pageDownY = ev.getY();
-                rawDownX = ev.getRawX();
-                /* 边缘手势的判定必须用**设计坐标**：ScalingRoot 把 1280x720 设计空间
-                 * 缩放到实屏（1920x1080 上的 1.5 倍），Activity 收到的 ev.getX() 已经是
-                 * 缩放后的值。原来直接拿它跟 EDGE_PX=48 比，1920 宽的实屏上 x<48 只对应
-                 * 屏幕最左 25px，而 ev.getX()=23 就被判成"左边缘右滑开抽屉"，
-                 * 于是双页切换的右滑被吃得干干净净（2026-10-15 实测）。
-                 * 这里统一换成设计坐标再比。 */
-                /* 手势阈值按**比例**算，不按绝对像素。
-                 * ScalingRoot 把 1280x720 设计空间缩放平移到实屏，Activity 收到的
-                 * ev.getX() 与设计坐标之间存在 scale + translation 两重变换，
-                 * 实测 1927px 宽的实屏上 x=200 到手只剩 31.3——拿固定 48 当边缘带
-                 * 会把屏幕左侧一大片都判成"左边缘手势"，双页切换的右滑被吃得干干净净
-                 * （2026-10-15 实测，用户反馈"左滑右滑都没反应"的根因之一）。
-                 * 改成：边缘带 = 实屏宽度的 3%，翻页阈值 = 实屏宽度的 10%。 */
-                /* ev.getX() 的坐标范围**不等于屏幕宽**——MIUI 的手势侧栏 + ScalingRoot
-                 * 的缩放平移会把坐标压掉（实测 1927px 宽的屏上 input 发 x=300，到
-                 * Activity 手里只剩 23）。所以比例阈值不能拿屏幕宽当分母，
-                 * 要拿"ScalingRoot 的设计宽"当分母：ev.getX() 就是设计坐标。
-                 * （2026-10-15 实测：拿 1927 当分母时 x=23 被判成左边缘手势，
-                 *  用户右滑切页被吃得干干净净。） */
-                /* 边缘带用**本次事件的坐标峰值**定，不用固定设计宽。
-                 * 实测（MIUI + ScalingRoot）：1927px 宽的实屏上 input 发 x=300，
-                 * Activity 收到 23；发 x=1500 收到约 1300。也就是 ev.getX() 大致
-                 * 落在 0..1900 这个范围里，但压缩比例不是常数。
-                 * 固定阈值必然误判（原来 edgeSide=1 把右滑切页全吃了）。
-                 * 改成：DOWN 时先记下 x，等第一次 MOVE 用"位移方向 + 起点占比"
-                 * 判断——只有起点真的落在最左/最右 6% 才算边缘手势。 */
-                gestureW = w > 0 ? w : 1920;
-                /* 边缘手势：起点落在坐标范围最左/最右 6% 才算。
-                 * 放在 MOVE 里判（首次位移时定），不用固定像素阈值——
-                 * 实测 ev.getX() 经过 ScalingRoot + MIUI 侧栏压缩后，
-                 * 固定 48px 会把起点 x=23（用户其实点在屏幕 x=300）误判成左边缘，
-                 * 右滑切页被吃得干干净净。 */
-                if (edgeSide != 0) {
-                    edgeDownX = ev.getX();
-                    edgeDownY = ev.getY();
+        // Some old drivers do not preserve downTime. Only accept a gesture begun
+        // in this foreground window, and consume its tail after cancelling the child.
+        if (action == android.view.MotionEvent.ACTION_DOWN) {
+            swipe.cancel();
+            swipeConsumed = false;
+        } else if (swipeConsumed) {
+            if (action == android.view.MotionEvent.ACTION_CANCEL || action == android.view.MotionEvent.ACTION_UP)
+                swipeConsumed = false;
+            return true;
+        }
+        if (action == android.view.MotionEvent.ACTION_CANCEL || action == android.view.MotionEvent.ACTION_UP
+                || action == android.view.MotionEvent.ACTION_POINTER_DOWN) swipe.cancel();
+
+        if (!wallpaperResumed || stage == null || stage.transferring() || home == null
+                || home.hasMenu() || home.draggingApps() || (current < 0 && home.ownsPlayerGesture())
+                || (quickPanel != null && quickPanel.isShowing())
+                || (current >= 0 && pages[current].hasOverlay())) {
+            swipe.cancel();
+            return super.dispatchTouchEvent(ev);
+        }
+        if (action == android.view.MotionEvent.ACTION_DOWN) {
+            View decor = getWindow().getDecorView();
+            swipe.begin(ev.getX(), ev.getY(), decor.getWidth(), decor.getHeight(),
+                    current < 0 ? home.pageIndex() : -1, StatusBar.HEIGHT, homeLocked());
+        } else if (action == android.view.MotionEvent.ACTION_MOVE) {
+            boolean music = current < 0 && home.touchingPlayer();
+            int gesture = swipe.move(ev.getX(), ev.getY(), music, music && home.seeking());
+            if (gesture != PageSwipe.NONE) {
+                swipe.cancel();
+                swipeConsumed = true;
+                cancelChildPress(ev);
+                switch (gesture) {
+                    case PageSwipe.APPS: showPage(PAGE_APPS); break;
+                    case PageSwipe.SETTINGS: showPage(PAGE_SETTINGS); break;
+                    case PageSwipe.CONTROLS: home.controls(); break;
+                    case PageSwipe.QUICK_LEFT: quickPanel.show(1); break;
+                    case PageSwipe.QUICK_RIGHT: quickPanel.show(2); break;
+                    case PageSwipe.NEXT:
+                    case PageSwipe.PREVIOUS:
+                        int step = gesture == PageSwipe.NEXT ? 1 : -1;
+                        if (current < 0) home.setPage((home.pageIndex() + step + 3) % 3, true);
+                        else if (current + step >= 0 && current + step < PAGE_COUNT) showPage(current + step);
+                        break;
                 }
-                break;
-            case android.view.MotionEvent.ACTION_MOVE:
-                // Ignore the tail of a gesture that started in another window or before pause.
-                if (!wallpaperResumed || !gestureStartedHere) return super.dispatchTouchEvent(ev);
-                if (edgeFired || pageFired || quickFired) return true;
-                // The child that received DOWN owns horizontal movement, even outside its bounds.
-                // Keep vertical pulls available to the side panels and status bar.
-                if (current < 0 && home.touchingPlayer() &&
-                        (home.seeking() || Math.abs(ev.getX()-pageDownX)>=Math.abs(ev.getY()-pageDownY))) {
-                    return super.dispatchTouchEvent(ev);
-                }
-                // The fullscreen cover has no top bar or pull-down controls.
-                if (!pageFired && !edgeFired && !quickFired && home!=null &&
-                        (quickPanel==null || !quickPanel.isShowing())) {
-                    float height=getWindow().getDecorView().getHeight();
-                    float scale=Math.min(gestureW/1280f,height/720f);
-                    if(pageDownY<=StatusBar.HEIGHT*scale && ev.getY()-pageDownY>65f*scale &&
-                            ev.getY()-pageDownY>Math.abs(ev.getX()-pageDownX)*1.5f) {
-                        cancelChildPress(ev);
-                        pageFired=true;
-                        // A pull on the fullscreen cover must not become a tap on its dock.
-                        home.controls();return true;
-                    }
-                }
-                /* ---- v1.0.2 第 1 项：两侧上滑 = 快捷面板（优先于翻页判定）----
-                 * 起点在左右两侧 15% 触发带内 + 上滑主导 + 位移超屏高 14% 才触发。
-                 * 只在首页（current < 0）生效，**卡片页与信息页**都支持（v1.0.2 补，
-                 * 用户要求两页手势与范围一致）；极简页不启用。翻页是横滑主导、
-                 * 边缘手势是横向内向滑，方向支配三者互斥。面板已开着时再上滑不重复触发。 */
-                if (!quickFired && !edgeFired && !pageFired && edgeSide == 0
-                        && current < 0
-                        && (home.pageIndex() == 0 || home.pageIndex() == 1)
-                        && (quickPanel == null || !quickPanel.isShowing())) {
-                    float qdx = ev.getX() - pageDownX;
-                    float qdy = ev.getY() - pageDownY;
-                    float band = gestureW > 0 ? gestureW * QUICK_BAND_FRAC : 0;
-                    float dyNeed = QUICK_H * QUICK_DY_FRAC;
-                    boolean inBand = pageDownX <= band || pageDownX >= gestureW - band;
-                    if (inBand && qdy < -dyNeed && Math.abs(qdy) > Math.abs(qdx) * 1.5f
-                            && !home.seeking()) {
-                        quickFired = true;
-                        cancelChildPress(ev);
-                        quickPanel.show(pageDownX <= band ? 1 : 2);
-                        return true;
-                    }
-                }
-                /* 首次位移时定边缘手势：起点在坐标范围最左/最右一小条内才算。
-                 * 用绝对值 6 而不是比例——实测 MIUI + ScalingRoot 会把坐标大幅
-                 * 压缩（屏幕 x=300 → 收到 23，约 13 倍），比例阈值（哪怕 6%）
-                 * 依然会把普通起点误判成边缘，双页切换被吃光。
-                 * 只有真的按在屏幕最边缘那十几个像素上，才会收到 x<6。 */
-                if (!edgeFired && !pageFired && edgeSide == 0 && current < 0) {
-                    if (pageDownX <= 6f) edgeSide = 1;
-                    else if (pageDownX >= gestureW - 6f) edgeSide = 2;
-                    if (edgeSide != 0) {
-                        edgeDownX = pageDownX;
-                        edgeDownY = pageDownY;
-                    }
-                }
-                if (edgeSide != 0 && !edgeFired) {
-                    float dx = ev.getX() - edgeDownX;
-                    float dy = ev.getY() - edgeDownY;
-                    boolean inward = edgeSide == 1 ? dx > SWIPE_MIN : dx < -SWIPE_MIN;
-                    if (inward && Math.abs(dx) > Math.abs(dy) * 1.5f) {
-                        edgeFired = true;
-                        cancelChildPress(ev);
-                        showPage(edgeSide == 1 ? PAGE_APPS : PAGE_SETTINGS);
-                        return true;   // 吃掉这次手势，别再传给卡片
-                    }
-                } else if (current < 0 && !pageFired && edgeSide == 0
-                        && !home.touchingPlayer()) {
-                    /* 首页：左右滑 = 在两套主页布局之间切换（v1.7.0 双主页）。
-                     * v1.0.2 第 6 项：设置里开启「锁定当前主页」后不再切换，
-                     * 用户仍可以从设置里的入口主动换样式。锁定重启保留（Prefs 落盘）。
-                     * 手势放在 Activity 的 dispatchTouchEvent 里做，而不是
-                     * HomeScreen 的 onInterceptTouchEvent——后者会被子 View
-                     * （尤其是 信息页那片铺满的 NavPanels）挡住收不到事件，
-                     * 实测"左滑进得去、右滑回不来"。
-                     * v1.9.6：极简页长按拾起卡片时不抢手势，让给"拖卡换位"。
-                     * v2.9.2：卡片页应用条内横滑选 app 时也让路——否则同一份
-                     * 手势既滑 app 又翻页（用户实测"明明在选 app 却翻了页"）。
-                     * 让路条件带方向：应用条还能往这个方向滑才让（贴尽头继续
-                     * 同向滑 = 翻页意图，手势照常接管）。 */
-                    // 阈值按比例：见上面边缘带的说明
-                    float dx = ev.getX() - pageDownX;
-                    float dy = ev.getY() - pageDownY;
-                    float need = gestureW > 0 ? gestureW * 0.10f : SWIPE_MIN;
-                    int swipeDir = dx < 0 ? -1 : 1;
-                    if (Math.abs(dx) > need && Math.abs(dx) > Math.abs(dy) * 1.6f
-                            && !homeLocked()
-                            && (quickPanel == null || !quickPanel.isShowing())) {
-                        pageFired = true;
-                        /* v1.9.16：三页循环——左滑下一页、右滑上一页，两端自动绕回。 */
-                        int np = (home.pageIndex() + (dx < 0 ? 1 : -1) + 3) % 3;
-                        cancelChildPress(ev);
-                        home.setPage(np, true);
-                        return true;
-                    }
-                } else if (current >= 0 && !pageFired && edgeSide == 0) {
-                    // 内页之间翻页：左滑下一页 / 右滑上一页
-                    float dx2 = ev.getX() - pageDownX;
-                    float dy2 = ev.getY() - pageDownY;
-                    float need2 = gestureW > 0 ? gestureW * 0.12f : SWIPE_MIN;
-                    if (Math.abs(dx2) > need2 && Math.abs(dx2) > Math.abs(dy2) * 1.6f) {
-                        pageFired = true;
-                        cancelChildPress(ev);
-                        int next = current + (dx2 < 0 ? 1 : -1);
-                        if (next >= 0 && next < PAGE_COUNT) showPage(next);
-                        return true;
-                    }
-                }
-                break;
-            case android.view.MotionEvent.ACTION_UP:
-            case android.view.MotionEvent.ACTION_CANCEL:
-                boolean eaten = edgeFired || pageFired || quickFired;
-                edgeSide = 0;
-                edgeFired = false;
-                pageFired = false;
-                quickFired = false;
-                if (eaten) return true;
-                break;
-            default:
-                break;
+                return true;
+            }
         }
         return super.dispatchTouchEvent(ev);
     }

@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import io.github.ybshayu.ns.data.AppRepo;
 import io.github.ybshayu.ns.data.MusicTarget;
@@ -41,7 +42,10 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
     private final Map<String,AppRepo.Entry> installed=new LinkedHashMap<String,AppRepo.Entry>();
     private final ArrayList<String> order=new ArrayList<String>();
     private static final String[] MUSIC={"com.netease.cloudmusic","com.tencent.qqmusic","cn.kuwo.kwmusiccar",
-            "com.kugou.android",MusicTarget.POWERAMP,MusicTarget.BLUETOOTH,MusicTarget.USB,MusicTarget.RADIO};
+            "com.kugou.android",MusicTarget.POWERAMP};
+    private static final Pattern COMMON_LABEL=Pattern.compile("文件管理|浏览器|音乐|电话|地图|导航|收音机");
+    private static final Pattern PLAYER_LABEL=Pattern.compile(
+            "蓝牙|音乐|音频|播放器|收音机|电台|播客|music|bluetooth|audio|player|radio|spotify",Pattern.CASE_INSENSITIVE);
     private int page,ink;
     private int pinFrom=-1,pinTo=-1;
     private final AppDrag drag=new AppDrag(this,1){
@@ -119,9 +123,22 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         for(String id:MUSIC)fill(id);
         for(String id:COMMON)fill(id);
         for(AppRepo.Entry e:installed.values()){
-            if(e.label!=null && e.label.matches(".*(文件管理|浏览器|音乐|电话|地图|导航|收音机).*"))fill(e.pkg);
+            if(order.size()>=6)return;
+            if(COMMON_LABEL.matcher(e.label).find())fill(e.pkg);
         }
-        for(String id:installed.keySet())fill(id);
+        for(String id:installed.keySet()){
+            if(order.size()>=6)return;
+            fill(id);
+        }
+    }
+    public void onIconsChanged(){
+        // An icon arriving must not tear down a tile being dragged.
+        for(int i=1;i<getChildCount()&&i<order.size();i++){
+            LinearLayout tile=(LinearLayout)getChildAt(i);
+            ImageView picture=(ImageView)tile.getChildAt(0);
+            if(picture.getDrawable()==null)picture.setImageDrawable(appIcon(order.get(i)));
+        }
+        if(host.menu!=null)host.menu.refreshIcons();
     }
     public void onAppsChanged(){
         hidden.clear();hidden.addAll(prefs.getHiddenApps());
@@ -136,11 +153,12 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
             if(order.size()<6&&!id.isEmpty()&&(EMPTY.equals(id)||!order.contains(id)))order.add(id);
         }
         while(order.size()<6)order.add(EMPTY);
-        if(initial&&!installed.isEmpty()&&page>=0)persist();
+        if(initial&&repo.loaded()&&!installed.isEmpty()&&page>=0)persist();
         if(host.menu!=null)host.menu.refreshIcons();
         rebuild();
     }
     void configure(int index,int color){
+        if(index==page&&ink==color&&getChildCount()>0)return;
         page=index;ink=color;setOrientation(page==1?VERTICAL:HORIZONTAL);
         setPadding(0,page==1?12:0,0,page==1?12:0);onAppsChanged();
     }
@@ -183,13 +201,7 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         if(installed.containsKey(pkg)&&AppOrder.pin(order,slots(),slot,pkg,EMPTY,installed.keySet()))save();
     }
     Drawable appIcon(String id){
-        AppRepo.Entry item=installed.get(id);
-        if(item==null)return null;
-        Drawable d=repo.iconOf(item);
-        if(d==null||d.getConstantState()==null)return d;
-        Drawable icon=d.getConstantState().newDrawable(getResources()).mutate();
-        icon.setFilterBitmap(true);
-        return icon;
+        return repo.iconOf(installed.get(id));
     }
     private void addPlayer(ArrayList<String> players,String id){
         if(installed.containsKey(id)&&!players.contains(id))players.add(id);
@@ -201,15 +213,12 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
     }
     void choosePlayer(){
         final ArrayList<String> players=new ArrayList<String>();
-        addPlayer(players,MusicTarget.BLUETOOTH);
         addPlayer(players,fixedPlayer());
         addPlayer(players,store.getString(MusicTarget.LAST,""));
         for(String id:MUSIC)addPlayer(players,id);
         // OEMs ship their Bluetooth and USB players under different package names.
         for(AppRepo.Entry item:installed.values()){
-            String label=name(item.pkg).toLowerCase(java.util.Locale.ROOT);
-            if(label.matches(".*(蓝牙|音乐|音频|播放器|收音机|电台|播客|music|bluetooth|audio|player|radio|spotify).*"))
-                addPlayer(players,item.pkg);
+            if(PLAYER_LABEL.matcher(item.label).find())addPlayer(players,item.pkg);
         }
         final String[] names=new String[players.size()+2];
         names[0]="跟随上次播放";
@@ -294,11 +303,7 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
             final boolean empty=!APPS.equals(key)&&!installed.containsKey(key);
             if(empty)icon=new CockpitArt.Glyph("M12 4V20M4 12H20",ink,false);
             else if(APPS.equals(key))icon=new CockpitArt.Glyph(IconPaths.GRID_FILL,ink,true);
-            else{
-                icon=repo.iconOf(installed.get(key));
-                if(icon!=null&&icon.getConstantState()!=null)icon=icon.getConstantState().newDrawable(getResources()).mutate();
-                if(icon!=null)icon.setFilterBitmap(true);
-            }
+            else icon=appIcon(key);
             LinearLayout button=tile(name(key),icon);
             button.setOnClickListener(new OnClickListener(){public void onClick(View v){if(empty)choose(slot);else open(key);}});
             button.setOnLongClickListener(new OnLongClickListener(){public boolean onLongClick(View v){

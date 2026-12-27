@@ -46,7 +46,8 @@ final class SpectrumView extends View {
     private DataHub.Music lastSource;
     private long switchUntil;
     private int mode=CoverRhythm.CARD;
-    private boolean requested,attached,signal;
+    private boolean requested,attached,signal,showing;
+    private int lastRevision;
     private long lastFrame;
     private Handler worker;
     private volatile Reader current;
@@ -61,14 +62,15 @@ final class SpectrumView extends View {
         column.setColor(0xfffffcf5);column.setStrokeWidth(4);column.setStrokeCap(Paint.Cap.ROUND);
     }
     void active(boolean visible,int style,DataHub.Music source){
-        if(mode!=style||!visible){
-            mode=style;clearTail();invalidate();
-        }else if(lastSource!=null&&(lastSource!=source||!lastTitle.equals(source.title==null?"":source.title))){
+        if(mode!=style||showing!=visible){
+            showing=visible;mode=style;clearTail();invalidate();
+        }else if(visible&&lastSource!=null&&(lastSource!=source||lastRevision!=source.trackRevision||
+                !lastTitle.equals(source.title==null?"":source.title))){
             // Even a gapless track change briefly settles before resuming.
             switchUntil=SystemClock.uptimeMillis()+260;
             invalidate();
         }
-        lastSource=source;lastTitle=source.title==null?"":source.title;
+        lastRevision=source.trackRevision;lastSource=source;lastTitle=source.title==null?"":source.title;
         requested=visible&&source.playing&&style!=CoverRhythm.OFF;
         sync();
     }
@@ -121,7 +123,7 @@ final class SpectrumView extends View {
         private Visualizer effect;
         private byte[] fft;
         private SpectrumBands bands;
-        private int quiet;
+        private int quiet,retries;
         Reader(Handler queue){this.queue=queue;}
         private boolean start(){
             effect=new Visualizer(0);
@@ -140,7 +142,13 @@ final class SpectrumView extends View {
             if(current!=this)return;
             try{
                 if(effect==null&&!start()){unavailable();return;}
-                if(effect.getFft(fft)!=Visualizer.SUCCESS){unavailable();return;}
+                if(effect.getFft(fft)!=Visualizer.SUCCESS){
+                    unavailable();
+                    // A route switch can invalidate a previously working output mix.
+                    if(current==this&&retries++<2)queue.postDelayed(this,1000);
+                    return;
+                }
+                retries=0;
                 boolean valid=bands.update(fft);
                 publish(valid);
                 quiet=valid?0:quiet+1;

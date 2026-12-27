@@ -11,9 +11,14 @@ public final class MusicTargetTest {
             throw new AssertionError("Expected "+expected+", got "+value);
     }
     public static void main(String[] args){
-        String pa=MusicTarget.POWERAMP,bt=MusicTarget.BLUETOOTH;
+        String pa=MusicTarget.POWERAMP,bt="test.bluetooth.player";
         Set<String> apps=new LinkedHashSet<String>(Arrays.asList(bt,pa,"other.player"));
         equal(null,MusicTarget.resolve("","",apps));
+        // A package left over from another device cannot hijack a pinned shortcut.
+        equal("other.player",MusicTarget.resolve("other.player","removed.player",apps));
+        equal(null,MusicTarget.resolve("removed.player",pa,apps));
+        equal(pa,MusicTarget.remember(pa,null,true,20));
+        equal(pa,MusicTarget.remember("removed.player",pa,true,0));
         equal(pa,MusicTarget.remember("",pa,false,5000));
         equal("",MusicTarget.remember("",pa,false,0));
         String last=MusicTarget.remember("",pa,true,0);

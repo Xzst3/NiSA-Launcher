@@ -13,6 +13,8 @@ final class GlassSurface extends Drawable {
     private final Paint image=new Paint(Paint.FILTER_BITMAP_FLAG);
     private Bitmap tile;
     private Shader source;
+    private boolean simplified;
+    private final RectF fallbackBounds=new RectF();
     private int x,y,w,h,top,bottom;
     private float corner;
 
@@ -28,7 +30,7 @@ final class GlassSurface extends Drawable {
         boolean day=controls&&layer.light();
         int a=day?0xc9f2f8ff:0xa7213148,z=day?0xd7dbe9fb:0xd0081428;
         prepare(left,up,bounds.width(),bounds.height(),28,controls?layer.tint(a):a,controls?layer.tint(z):z);
-        if(tile!=null)canvas.drawBitmap(tile,null,bounds,image);
+        drawTile(canvas,bounds);
     }
     @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     @Override public void setColorFilter(ColorFilter f){image.setColorFilter(f);invalidateSelf();}
@@ -38,20 +40,41 @@ final class GlassSurface extends Drawable {
     void panel(Canvas canvas,CockpitLayout.Box b,float radius,int a,int z){
         prepare(b.x,b.y,b.w,b.h,radius,a,z);
         target.set(b.x,b.y,b.right(),b.bottom());
-        if(tile!=null)canvas.drawBitmap(tile,null,target,image);
+        drawTile(canvas,target);
+    }
+    void release(){
+        tile=null;source=null;simplified=false;
+    }
+    private void drawTile(Canvas canvas,Rect bounds){
+        if(tile!=null)canvas.drawBitmap(tile,null,bounds,image);
+        else if(simplified){
+            fallbackBounds.set(bounds);
+            int alpha=image.getAlpha();
+            image.setColor(top|0xff000000);
+            image.setAlpha(alpha);
+            canvas.drawRoundRect(fallbackBounds,corner,corner,image);
+        }
     }
 
     private void prepare(int left,int up,int width,int height,float radius,int a,int z){
         if(width<=0||height<=0)return;
         Shader frost=layer.frost();
-        if(tile!=null && source==frost && x==left && y==up && w==width && h==height
+        if((tile!=null||simplified) && source==frost && x==left && y==up && w==width && h==height
                 && corner==radius && top==a && bottom==z)return;
         source=frost;x=left;y=up;w=width;h=height;corner=radius;top=a;bottom=z;
         // At 1280x720 the entire set of cards uses less than 1.6 MiB.
         int tw=Math.max(1,Math.round(w*.66f)),th=Math.max(1,Math.round(h*.66f));
-        if(tile==null||tile.getWidth()!=tw||tile.getHeight()!=th)
-            tile=Bitmap.createBitmap(tw,th,Bitmap.Config.ARGB_8888);
-        else tile.eraseColor(0);
+        if(tile==null||tile.getWidth()!=tw||tile.getHeight()!=th){
+            tile=null;
+            try{
+                tile=Bitmap.createBitmap(tw,th,Bitmap.Config.ARGB_8888);
+                simplified=false;
+            }catch(OutOfMemoryError low){
+                // Keep text readable and avoid retrying an allocation on every frame.
+                simplified=true;
+                return;
+            }
+        }else tile.eraseColor(0);
         Canvas c=new Canvas(tile);
         c.scale(tw/(float)w,th/(float)h);
         Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);

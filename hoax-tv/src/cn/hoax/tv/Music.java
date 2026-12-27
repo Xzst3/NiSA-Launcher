@@ -6,8 +6,9 @@ import android.os.SystemClock;
 final class Music extends TrackProgress {
     String title="", artist="", album="";
     Bitmap artwork;
+    final PlaybackModes modes=new PlaybackModes();
 
-    int progressSec() {
-        return (int)Math.min(Integer.MAX_VALUE,positionAt(SystemClock.elapsedRealtime())/1000L);
+    long progressMs(){
+        return durationMs>0?positionAt(SystemClock.elapsedRealtime()):0;
     }
 }

@@ -13,8 +13,6 @@ import io.github.ybshayu.ns.diag.FlightLog;
  * Since HomeActivity is a HOME launcher (category HOME in intent-filter),
  * the system will automatically start it on boot after the home intent
  * is sent. This receiver is a backup for non-standard boot flows.
- *
- * Also handles ACC state changes for wake-up recording in the future.
  */
 public class BootReceiver extends BroadcastReceiver {
 
@@ -31,7 +29,7 @@ public class BootReceiver extends BroadcastReceiver {
             // v3.3.2: in the flight log too - the car has no adb, and without
             // this there was no way to tell whether the launcher was restarted.
             try {
-                FlightLog.get(context).logSync("BOOT", "开机自启 BOOT_COMPLETED");
+                FlightLog.get(context).log("BOOT", "开机自启 BOOT_COMPLETED");
             } catch (Throwable ignored) {
             }
             // The launcher will be auto-started by the system as HOME.

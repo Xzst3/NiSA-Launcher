@@ -1,6 +1,5 @@
 package cn.hoax.tv;
 
-import android.app.ActivityManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -14,14 +13,13 @@ import android.os.Environment;
 import android.os.SystemClock;
 import java.io.File;
 import java.io.IOException;
-import java.util.List;
 
 /** Public intent API for Poweramp 2.x and 700-series builds.
  * https://github.com/maxmpz/powerampapi/tree/master/poweramp_api_lib
  * All state and listener calls are on the activity thread. */
 final class PowerampClient extends BroadcastReceiver {
     static final String PACKAGE="com.maxmpz.audioplayer";
-    static final int TOGGLE=1, PAUSE=2, PLAY=3, NEXT=4, PREVIOUS=5, SEEK=15;
+    static final int PAUSE=2, PLAY=3, NEXT=4, PREVIOUS=5, SEEK=15;
     private static final int QUERY_POSITION=16;
     private static final String PREFIX=PACKAGE+".", SERVICE=PREFIX+"player.PlayerService";
     private static final String TRACK=PREFIX+"TRACK_CHANGED", STATUS=PREFIX+"STATUS_CHANGED",
@@ -31,13 +29,15 @@ final class PowerampClient extends BroadcastReceiver {
     private final Context context;
     private final Runnable changed;
     private boolean registered, available;
-    private long trackId=-1, artworkStamp, nextProbe;
-    private int missed;
+    private long trackId=-1, artworkStamp;
+    private final PlaybackWatch watch;
+    private boolean liveStatus;
     private LoadArt pending;
 
     PowerampClient(Context context,Runnable onChanged) {
         this.context=context.getApplicationContext();
         changed=onChanged;
+        watch=new PlaybackWatch(this.context,this);
         available=hasPackage();
     }
 
@@ -52,74 +52,55 @@ final class PowerampClient extends BroadcastReceiver {
     void start() {
         if (registered) return;
         available=hasPackage();
-        nextProbe=0;
-        missed=0;
+        playerVersion=-1;
+        liveStatus=false;
         IntentFilter filter=new IntentFilter();
         filter.addAction(TRACK);
         filter.addAction(STATUS);
         filter.addAction(SYNC);
         filter.addAction(ART);
+        if(!available)song.modes.clear();
+        filter.addAction(PlaybackModes.EVENT);
         try {
             registered=true;
             context.registerReceiver(this,filter);
+            refreshModes();
         } catch (RuntimeException unavailable) {
             registered=false;
         }
     }
 
-    void stop() {
+    void stop(){
+        handler.removeCallbacks(readback);
         if (registered) {
             registered=false;
             try { context.unregisterReceiver(this); }
             catch (IllegalArgumentException alreadyGone) {}
         }
+        long now=SystemClock.elapsedRealtime();
+        watch.status(now,false,false);
+        if(song.playing)song.status(now,0,false,-1);
         cancelArt();
     }
 
-    /** No playback commands are sent automatically. Check only while the UI is active. */
+    boolean observing() { return watch.proof.observing(); }
+
     void tick() {
-        long now=SystemClock.elapsedRealtime();
-        if (!registered || !song.playing || now<nextProbe) return;
-        nextProbe=now+10000;
-        try {
-            ActivityManager manager=(ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);
-            List<ActivityManager.RunningServiceInfo> services=manager.getRunningServices(256);
-            if (services==null || services.isEmpty()) return;
-            for (ActivityManager.RunningServiceInfo service: services) {
-                if (service.service!=null && PACKAGE.equals(service.service.getPackageName()) &&
-                        SERVICE.equals(service.service.getClassName()) && service.pid>0 && service.restarting==0) {
-                    missed=0;
-                    send(QUERY_POSITION,0);
-                    return;
-                }
-            }
-            // A sticky "playing" may outlive a killed player. Never poll a stopped service.
-            if (services.size()>=256 || !missingProcess(manager)) { missed=0; return; }
-            if (++missed>=2) {
-                song.status(now,0,false,-1);
-                changed.run();
-            }
-        } catch (RuntimeException restricted) {
-            // The local elapsed clock remains usable without service visibility.
-        }
+        if(registered)watch.tick(SystemClock.elapsedRealtime());
     }
 
-    private boolean missingProcess(ActivityManager manager) {
-        List<ActivityManager.RunningAppProcessInfo> processes=manager.getRunningAppProcesses();
-        if(processes==null)return false;
-        boolean others=false;
-        for(ActivityManager.RunningAppProcessInfo process:processes){
-            if(process==null)continue;
-            String name=process.processName;
-            if(PACKAGE.equals(name)||(name!=null&&name.startsWith(PACKAGE+":")))return false;
-            if(process.pkgList!=null)for(String pkg:process.pkgList)if(PACKAGE.equals(pkg))return false;
-            if(process.uid>=10000&&process.uid!=android.os.Process.myUid())others=true;
-        }
-        return others;
+    void queryPosition() {
+        if(registered && available)send(QUERY_POSITION,0);
+    }
+
+    void freeze(long now) {
+        // Keep the last reported position, title, art and queue for a later resume.
+        song.playing=false;
+        changed.run();
     }
 
     boolean command(int cmd,long positionMs) {
-        if (cmd!=TOGGLE && cmd!=PLAY && cmd!=PAUSE && cmd!=NEXT && cmd!=PREVIOUS && cmd!=SEEK)
+        if (cmd!=PLAY && cmd!=PAUSE && cmd!=NEXT && cmd!=PREVIOUS && cmd!=SEEK)
             return false;
         if (cmd==SEEK && song.durationMs<=0) return false;
         if (!available) available=hasPackage();
@@ -130,18 +111,60 @@ final class PowerampClient extends BroadcastReceiver {
             return false;
         }
         if (cmd==SEEK) {
+            watch.proof.resetSample();
             song.seek(SystemClock.elapsedRealtime(),seconds*1000L);
             changed.run();
         }
         return true;
     }
 
-    private boolean send(int cmd,int seconds) {
+    private final android.os.Handler handler=new android.os.Handler();
+    private final Runnable readback=new Runnable(){
+        public void run(){ refreshModes(); }
+    };
+
+    // Only query the public mode snapshot. Never replay a transport command
+    // or a second cycle if the player misses a broadcast.
+    void refreshModes(){
+        if(!registered||!available)return;
+        try{
+            Intent sticky=context.registerReceiver(null,new IntentFilter(PlaybackModes.EVENT));
+            if(sticky!=null&&PlaybackModes.EVENT.equals(sticky.getAction())){
+                Bundle data=sticky.getExtras();
+                if(data!=null)readModes(data,true);
+            }
+        }catch(RuntimeException unavailable){ /* Keep the most recent valid values. */ }
+    }
+    private void readModes(Bundle data,boolean snapshot){
+        if(song.modes.update(number(data,"ts",0),data.get(PlaybackModes.SHUFFLE_KEY),
+                data.get(PlaybackModes.REPEAT_KEY),snapshot)){
+            changed.run();
+        }
+    }
+
+    // Omitting a mode value lets Poweramp cycle through its own enabled options.
+    boolean cycleMode(boolean shuffle){
+        if(!registered||!available||!song.modes.known())return false;
+        if(!send(shuffle?PlaybackModes.SHUFFLE:PlaybackModes.REPEAT,0))return false;
+        handler.removeCallbacks(readback);
+        handler.postDelayed(readback,700);
+        return true;
+    }
+    private boolean send(int cmd,int value) {
         Intent request=new Intent(PREFIX+"API_COMMAND").setClassName(PACKAGE,SERVICE);
         request.putExtra("cmd",cmd);
-        if (cmd==SEEK) request.putExtra("pos",seconds);
+        if (cmd==SEEK) request.putExtra("pos",value);
         try { return context.startService(request)!=null; }
         catch (RuntimeException unavailable) { return false; }
+    }
+
+    private int playerVersion=-1;
+    private int buildCode(){
+        if(playerVersion<0){
+            try{playerVersion=context.getPackageManager().getPackageInfo(PACKAGE,0).versionCode;}
+            catch(Exception unavailable){playerVersion=0;}
+        }
+        return playerVersion;
     }
 
     private static long number(Bundle b,String key,long fallback) {
@@ -161,7 +184,12 @@ final class PowerampClient extends BroadcastReceiver {
             if (data==null) return;
             String action=event.getAction();
             long now=SystemClock.elapsedRealtime(),stamp=number(data,"ts",0);
-            long pos=TrackProgress.seconds(number(data,"pos",-1));
+            if(PlaybackModes.EVENT.equals(action)){
+                readModes(data,isInitialStickyBroadcast());
+                return;
+            }
+            long rawPosition=number(data,"pos",-1);
+            long pos=TrackProgress.seconds(rawPosition);
             boolean snapshot=isInitialStickyBroadcast();
             if (ART.equals(action)) {
                 if (!art(data,stamp)) return;
@@ -180,6 +208,7 @@ final class PowerampClient extends BroadcastReceiver {
                 boolean different=(id>0 && trackId>0 && id!=trackId) || !title.equals(song.title)
                         || (artist.length()>0 && song.artist.length()>0 && !artist.equals(song.artist));
                 if (different) {
+                    watch.proof.resetSample();
                     song.newTrack(now,stamp,snapshot);
                     trackId=id;
                 } else if (id>0) trackId=id;
@@ -189,25 +218,31 @@ final class PowerampClient extends BroadcastReceiver {
                 long duration=number(track,"durMs",0);
                 if (duration<=0) duration=TrackProgress.seconds(number(track,"dur",0));
                 if (duration>0) song.durationMs=duration;
-                if ((first || snapshot && different && stamp>0) && pos>0) song.sync(now,stamp,pos);
+                int version=buildCode();
+                pos=TrackProgress.trackPosition(version,rawPosition,song.durationMs);
+                if(pos>0){
+                    if(TrackProgress.millisecondTrack(version)){
+                        if(first||!different&&!song.playing)song.restore709(now,stamp,pos);
+                    }else if(first)song.restore(now,stamp,pos);
+                }
             } else if (STATUS.equals(action)) {
                 // A sticky playing state may predate the current title. A *live* older
                 // status is from the previous track and must not pause or resume this one.
-                if (!snapshot && song.stale(stamp)) return;
+                if ((snapshot && liveStatus) || (!snapshot && song.stale(stamp)) || !song.acceptsStatus(stamp)) return;
                 int state=(int)number(data,"state",-1);
                 int legacy=(int)number(data,"status",1);
                 if (state<0 && !data.containsKey("paused") && !data.containsKey("status")) return;
                 boolean playing=TrackProgress.isPlaying(state,legacy,data.getBoolean("paused",false));
-                if (snapshot && playing && stamp>0 && pos>=0) {
-                    long age=System.currentTimeMillis()-stamp;
-                    if (age>0 && age<song.durationMs) pos+=age;
-                }
-                if (!song.playing && playing) nextProbe=0;
-                song.status(now,stamp,playing,pos);
+                if (!snapshot) liveStatus=true;
+                watch.status(now,playing,snapshot);
+                song.status(now,stamp,playing&&!snapshot,pos);
+                if (snapshot && state==0 && pos<=0) song.discardStoppedRestore(stamp);
             } else if (SYNC.equals(action)) {
-                if (!song.sync(now,stamp,pos)) return;
+                if(snapshot || song.stale(stamp) || !song.acceptsStatus(stamp) || pos<0
+                        || song.durationMs>0 && pos>song.durationMs) return;
+                if (watch.proof.position(now,pos)) song.status(now,stamp,true,pos);
+                else if (!song.sync(now,stamp,pos)) return;
             } else return;
-            if (!snapshot) missed=0;
         } catch (RuntimeException invalidExtras) {
             return;
         }

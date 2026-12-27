@@ -59,10 +59,9 @@ try {
     $env:JAVA_TOOL_OPTIONS = '-Xmx192m -XX:ActiveProcessorCount=2 -XX:+UseSerialGC'
 
     Copy-Item -Recurse -LiteralPath res -Destination "$work\res"
-    New-Item -ItemType Directory -Path "$work\res\drawable-xxhdpi" -Force | Out-Null
     Invoke-HoaxTVTool "$bin\javac.exe" -encoding UTF-8 -d "$work\tool" tools\Icon.java
-    Invoke-HoaxTVTool "$bin\java.exe" "-Djava.awt.headless=true" -cp "$work\tool" Icon "$work\res\drawable-xxhdpi\ic_tv.png"
-    Invoke-HoaxTVTool "$bt\aapt2.exe" compile --dir "$work\res" -o "$work\res.zip"
+    Invoke-HoaxTVTool "$bin\java.exe" "-Djava.awt.headless=true" -cp "$work\tool" Icon "$work\res"
+    Invoke-HoaxTVTool "$bt\aapt2.exe" compile --no-crunch --dir "$work\res" -o "$work\res.zip"
     Invoke-HoaxTVTool "$bt\aapt2.exe" link -I $android --manifest AndroidManifest.xml -o "$work\base.apk" --java "$work\gen" "$work\res.zip"
 
     $files = @(Get-ChildItem -Path src,"$work\gen" -Recurse -Filter *.java -File | ForEach-Object { $_.FullName })

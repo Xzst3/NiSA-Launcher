@@ -33,7 +33,7 @@ public final class DynamicWallpaperView extends FrameLayout implements TextureVi
     private Surface surface;
     private Listener listener;
     private String path = "";
-    private boolean allowed, attached, failed, screenOn = true, accOff;
+    private boolean allowed, attached, failed, screenOn = true;
     private boolean prepared, frameShown;
     private int videoWidth, videoHeight;
     private final Runnable prepareTimeout = new Runnable() {
@@ -46,12 +46,7 @@ public final class DynamicWallpaperView extends FrameLayout implements TextureVi
             String action = intent.getAction();
             if (Intent.ACTION_SCREEN_OFF.equals(action)) screenOn = false;
             if (Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)) screenOn = true;
-            if ("com.hsae.auto.ACTION_ACC_STATE".equals(action) && intent.getExtras() != null) {
-                Object state = intent.getExtras().get("acc_state");
-                if (state instanceof Boolean) accOff = !((Boolean) state);
-                else if (state instanceof Number) accOff = ((Number) state).intValue() == 0;
-            }
-            if (screenOn && !accOff) failed = false;
+            if (screenOn) failed = false;
             updatePlayback();
         }
     };
@@ -108,7 +103,7 @@ public final class DynamicWallpaperView extends FrameLayout implements TextureVi
     }
 
     private void updatePlayback() {
-        if (!allowed || !attached || !screenOn || accOff || !isShown() || !hasWindowFocus()) {
+        if (!allowed || !attached || !screenOn || !isShown() || !hasWindowFocus()) {
             releasePlayer();
             return;
         }
@@ -232,7 +227,6 @@ public final class DynamicWallpaperView extends FrameLayout implements TextureVi
         filter.addAction(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_USER_PRESENT);
-        filter.addAction("com.hsae.auto.ACTION_ACC_STATE");
         getContext().registerReceiver(powerWatcher, filter);
         updatePlayback();
     }

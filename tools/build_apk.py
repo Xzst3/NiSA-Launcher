@@ -39,6 +39,7 @@ def main():
     root = manifest.getroot()
     package = root.attrib["package"]
     version = root.attrib[android + "versionName"]
+    traffic = options.preview and options.preview_suffix == "trafficpreview"
     if options.preview:
         root.set("package", package + "." + options.preview_suffix)
         root.set(android + "versionName", version + "-preview")
@@ -54,8 +55,19 @@ def main():
                 if category.get(android + "name") in ("android.intent.category.HOME", "android.intent.category.DEFAULT"):
                     intent_filter.remove(category)
         for receiver in list(application.findall("receiver")):
-            if receiver.get(android + "name", "").endswith(("BootReceiver", "AccStateReceiver")):
+            if receiver.get(android + "name", "").endswith("BootReceiver"):
                 application.remove(receiver)
+    if traffic:
+        activity = application.find("activity")
+        # Preserve the preview shortcut and old ADB entry without shipping replay code in HOME.
+        entry = activity.attrib[android + "name"]
+        activity.set(android + "name", package + ".TrafficPreviewActivity")
+        activity.set(android + "exported", "true")
+        ElementTree.SubElement(application, "activity-alias", {
+            android + "name": entry,
+            android + "targetActivity": package + ".TrafficPreviewActivity",
+            android + "exported": "true",
+        })
     ElementTree.register_namespace("android", "http://schemas.android.com/apk/res/android")
     manifest_path = work / "AndroidManifest.xml"
     manifest.write(manifest_path, encoding="utf-8", xml_declaration=True)
@@ -65,12 +77,14 @@ def main():
          "--manifest", manifest_path, "--custom-package", package, "-o", base,
          "--java", generated, "--auto-add-overlay", resources])
     java_files = sorted((source / "java").rglob("*.java")) + list(generated.rglob("R.java"))
+    if traffic:
+        java_files += sorted((source.parent / "trafficpreview/java").rglob("*.java"))
     run([options.java_home / "bin/javac", "-encoding", "UTF-8", "-source", "8", "-target", "8",
          "-bootclasspath", options.android_jar, "-d", objects] + java_files)
     classes = work / "classes.jar"
     with zipfile.ZipFile(classes, "w", zipfile.ZIP_DEFLATED) as archive:
         for compiled in objects.rglob("*.class"):
-            archive.write(compiled, str(compiled.relative_to(objects)))
+            archive.write(compiled, compiled.relative_to(objects).as_posix())
     run([java, "-cp", options.build_tools / "lib/d8.jar", "com.android.tools.r8.D8",
          "--min-api", "16", "--classpath", options.android_jar, "--output", work,
          classes])
@@ -83,7 +97,7 @@ def main():
         if assets.exists():
             for asset in assets.rglob("*"):
                 if asset.is_file() and asset.name != "changelog.txt":
-                    apk.write(asset, "assets/" + str(asset.relative_to(assets)))
+                    apk.write(asset, "assets/" + asset.relative_to(assets).as_posix())
         apk.writestr("assets/changelog.txt", (project / "CHANGELOG.md").read_text())
     aligned = work / "aligned.apk"
     run([options.build_tools / "zipalign", "-f", "4", unsigned, aligned])

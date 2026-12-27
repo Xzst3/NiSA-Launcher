@@ -22,10 +22,12 @@ public final class MainActivity extends Activity {
     private PowerampClient client;
     private ListeningView page;
     private SpectrumView spectrum;
+    private ModeNotice modeNotice;
     private SharedPreferences prefs;
     private boolean resumed;
     private final CoverPress finger=new CoverPress();
     private final RemoteSeek remote=new RemoteSeek();
+    private final RemoteModes remoteModes=new RemoteModes();
     private long touchRevision;
     private final SimpleDateFormat format=new SimpleDateFormat("HH:mm",Locale.US);
     private String clock="";
@@ -49,7 +51,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    // Both layers share one coordinate system, including hit tests on scaled TV panels.
+    // All layers share one coordinate system, including hit tests on scaled TV panels.
     private final class Screen extends FrameLayout {
         private final FrameLayout scene;
         Screen(Context c){
@@ -57,6 +59,11 @@ public final class MainActivity extends Activity {
             scene=new FrameLayout(c);
             scene.addView(page,-1,-1);
             scene.addView(spectrum,-1,-1);
+            modeNotice=new ModeNotice(c);
+            FrameLayout.LayoutParams note=new FrameLayout.LayoutParams(ModeNotice.WIDTH,ModeNotice.HEIGHT,
+                    android.view.Gravity.CENTER_HORIZONTAL|android.view.Gravity.TOP);
+            note.topMargin=36;
+            scene.addView(modeNotice,note);
             scene.setPivotX(0);scene.setPivotY(0);
             addView(scene);
         }
@@ -74,12 +81,13 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private boolean pulseQueued, pulsePlaying;
     private final Runnable pulse=new Runnable(){
         public void run(){
             if(!resumed)return;
+            pulseQueued=false;
             client.tick();
             refresh();
-            page.postDelayed(this,1000);
         }
     };
     private void refresh(){
@@ -91,20 +99,32 @@ public final class MainActivity extends Activity {
                 (remote.preview&&!remote.matches(1,song.trackRevision)&&!remote.matches(-1,song.trackRevision)))
             resetInput();
         page.setKeepScreenOn(song.playing);
+        PlaybackModes state=client.installed()&&song.modes.known()?song.modes:null;
+        if(state!=null)PowerampGlyphs.prepare(page,null);
+        modeNotice.sync(state);
         page.refresh(clock,client.installed());
         spectrum.active(true,page.style,song,page.box);
+        // Initial sticky playback must be verified even while the play button stays idle.
+        boolean polling=client.observing();
+        if(!pulseQueued||pulsePlaying!=polling){
+            if(pulseQueued)page.removeCallbacks(pulse);
+            pulsePlaying=polling;
+            pulseQueued=page.postDelayed(pulse,pulsePlaying?1000L:60000L-now%60000L);
+        }
     }
     @Override protected void onResume(){
         super.onResume();
         resumed=true;
         page.running(true);
         client.start();
-        pulse.run();
+        refresh();
     }
     @Override protected void onPause(){
         resumed=false;
+        modeNotice.clear();
         resetInput();
         page.removeCallbacks(pulse);
+        pulseQueued=false;
         page.setKeepScreenOn(false);
         spectrum.active(false,page.style,client.song,page.box);
         page.running(false);
@@ -117,7 +137,7 @@ public final class MainActivity extends Activity {
         if(!focused&&page!=null)resetInput();
     }
     private void resetInput(){
-        remote.cancel();finger.reset();page.touch(0,-1);
+        remote.cancel();remoteModes.cancel();finger.reset();page.touch(0,-1);
         page.removeCallbacks(hold);
     }
     private void message(String s){
@@ -128,7 +148,12 @@ public final class MainActivity extends Activity {
     private void openPlayer(){
         try{
             Intent launch=getPackageManager().getLaunchIntentForPackage(PowerampClient.PACKAGE);
-            if(launch!=null){startActivity(launch);return;}
+            if(launch!=null){
+                // Start from this activity, without a launcher-style task reset or task-on-home.
+                launch.setFlags(0);
+                startActivity(launch);
+                return;
+            }
         }catch(RuntimeException unavailable){}
         message(client.installed()?"无法打开 Poweramp，请在电视上手动打开":"请先在这台电视上安装 Poweramp");
     }
@@ -142,11 +167,16 @@ public final class MainActivity extends Activity {
         if(!resumed)return;
         switch(key){
             case ListeningLayout.ALBUM:openPlayer();return;
+            case ListeningLayout.REPEAT:case ListeningLayout.SHUFFLE:
+                if(!client.song.modes.known())return;
+                boolean random=key==ListeningLayout.SHUFFLE;
+                modeNotice.watch(client.song.modes,random);
+                if(!client.cycleMode(random))modeNotice.failed();
+                return;
             case ListeningLayout.PREV:command(PowerampClient.PREVIOUS,0);return;
             case ListeningLayout.NEXT:command(PowerampClient.NEXT,0);return;
             case ListeningLayout.PLAY:
-                command(!client.song.playing&&client.song.title.length()==0?
-                        PowerampClient.PLAY:PowerampClient.TOGGLE,0);
+                command(client.song.playing?PowerampClient.PAUSE:PowerampClient.PLAY,0);
                 return;
             case ListeningLayout.SEEK:
                 if(client.song.durationMs>0)command(PowerampClient.SEEK,pos);
@@ -177,12 +207,15 @@ public final class MainActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent e){
         if(!resumed)return super.dispatchKeyEvent(e);
         int code=e.getKeyCode(),sign=arrow(code),key=action(code);
+        boolean vertical=code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN;
         boolean explicit=code==KeyEvent.KEYCODE_MEDIA_PLAY||code==KeyEvent.KEYCODE_MEDIA_PAUSE;
         if(sign==0&&key==ListeningLayout.NONE&&!explicit)return super.dispatchKeyEvent(e);
         if(e.getAction()==KeyEvent.ACTION_DOWN){
             if(e.getRepeatCount()==0){
                 resetInput();
-                if(sign!=0){
+                if(vertical){
+                    remoteModes.start(key,e.getEventTime(),client.song.modes.known());
+                }else if(sign!=0){
                     Music song=client.song;
                     remote.start(sign,e.getEventTime(),song.trackRevision,
                             song.positionAt(SystemClock.elapsedRealtime()),song.durationMs);
@@ -198,7 +231,10 @@ public final class MainActivity extends Activity {
             }
         }else if(e.getAction()==KeyEvent.ACTION_UP){
             page.touch(0,-1);
-            if(sign!=0)act(remote.finish(sign,client.song.trackRevision,e.isCanceled()),remote.position);
+            if(vertical){
+                act(remoteModes.finish(key,e.getEventTime(),e.isCanceled()),0);
+            }
+            else if(sign!=0)act(remote.finish(sign,client.song.trackRevision,e.isCanceled()),remote.position);
         }
         return true;
     }

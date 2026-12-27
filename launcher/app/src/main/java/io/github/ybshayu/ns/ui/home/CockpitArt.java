@@ -10,11 +10,9 @@ import java.io.InputStream;
 
 /** Per-home assets. The two driving pages share the very same bitmap and text face. */
 final class CockpitArt {
-    final Bitmap car, album;
+    final Bitmap album;
     final Typeface bold;
     final TextPaint text = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-    final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    final RectF r = new RectF();
     int ink, sub;
     boolean light;
     CockpitArt(Context c) {
@@ -22,7 +20,6 @@ final class CockpitArt {
         try { t=Typeface.createFromAsset(c.getAssets(),"cockpit/Inter-Bold.ttf"); }
         catch (RuntimeException e) { t=Typeface.DEFAULT_BOLD; }
         bold=t;
-        car=load(c,"encore.png",c.getResources().getDisplayMetrics().widthPixels<=1280?2:1);
         album=load(c,"album.png",1);
         theme(false);
     }
@@ -47,6 +44,7 @@ final class CockpitArt {
             o.inSampleSize=sample;
             return BitmapFactory.decodeStream(in,null,o);
         } catch(Exception e) { return null; }
+        catch(OutOfMemoryError tooLarge) { return null; }
         finally { if(in!=null)try{in.close();}catch(Exception ignored){} }
     }
     static void crop(Canvas c,Bitmap b,int w,int h,Paint paint) {

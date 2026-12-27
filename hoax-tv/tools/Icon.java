@@ -4,7 +4,7 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import javax.imageio.ImageIO;
 
-/** Build-time vector master. The application only ships the small launcher PNG. */
+/** Build-time vector master. Use standard RGBA PNG files, including an unqualified fallback for old TV launchers. */
 public final class Icon {
     private static final int SIZE = 144, AA = 4;
     private static Color c(int argb) { return new Color(argb, true); }
@@ -70,57 +70,19 @@ public final class Icon {
         g.fill(play);
         g.dispose();
 
-        BufferedImage image=new BufferedImage(SIZE,SIZE,BufferedImage.TYPE_INT_ARGB);
-        g=image.createGraphics();
-        g.drawImage(master.getScaledInstance(SIZE,SIZE,Image.SCALE_AREA_AVERAGING),0,0,null);
-        g.dispose();
-        ImageIO.write(compact(image),"png",new File(args[0]));
-    }
-    // Retain antialiased edges and the gradients in a local 256-colour PNG palette.
-    private static BufferedImage compact(BufferedImage src) {
-        int[] pixels=src.getRGB(0,0,SIZE,SIZE,null,0,SIZE);
-        int[] palette=new int[256], distance=new int[pixels.length];
-        byte[] map=new byte[pixels.length];
-        java.util.Arrays.fill(distance,Integer.MAX_VALUE);
-        int next=0;
-        for (int i=0;i<palette.length;i++) {
-            int ref=palette[i]=pixels[next];
-            for (int j=0;j<pixels.length;j++) {
-                int value=pixels[j];
-                int da=(value>>>24)-(ref>>>24);
-                int dr=((value>>16)&255)-((ref>>16)&255);
-                int dg=((value>>8)&255)-((ref>>8)&255);
-                int db=(value&255)-(ref&255);
-                int error=(2*dr*dr+3*dg*dg+2*db*db+4*da*da)*((value>>>24)==255?20:1);
-                if (error<distance[j]) {
-                    distance[j]=error;
-                    map[j]=(byte)i;
-                }
-            }
-            // The next swatch corrects the largest remaining colour difference.
-            for (int j=0;j<pixels.length;j++) if(distance[j]>distance[next])next=j;
+        // Some 4.x TV launchers decode only the default drawable or mishandle indexed alpha.
+        int[] sizes={48,64,72,96,144};
+        String[] folders={"drawable","drawable-tvdpi","drawable-hdpi","drawable-xhdpi","drawable-xxhdpi"};
+        for(int i=0;i<sizes.length;i++){
+            File folder=new File(args[0],folders[i]);
+            if(!folder.isDirectory()&&!folder.mkdirs())throw new java.io.IOException("Cannot create "+folder);
+            int size=sizes[i];
+            BufferedImage image=new BufferedImage(size,size,BufferedImage.TYPE_INT_ARGB);
+            Graphics2D out=image.createGraphics();
+            out.drawImage(master.getScaledInstance(size,size,Image.SCALE_AREA_AVERAGING),0,0,null);
+            out.dispose();
+            if(!ImageIO.write(image,"png",new File(folder,"ic_tv.png")))
+                throw new java.io.IOException("PNG writer unavailable");
         }
-        // A hint of ordered noise softens contour lines across the large gradients.
-        int[] bayer={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
-        for(int j=0;j<pixels.length;j++) {
-            int value=pixels[j];
-            if((value>>>24)!=255||distance[j]==0)continue;
-            int bias=(bayer[(j%4)+(j/SIZE%4)*4]-8);
-            int best=Integer.MAX_VALUE;
-            for(int i=0;i<palette.length;i++) {
-                int ref=palette[i];
-                if((ref>>>24)!=255)continue;
-                int r=((value>>16)&255)-((ref>>16)&255)+bias;
-                int g=((value>>8)&255)-((ref>>8)&255)+bias;
-                int b=(value&255)-(ref&255)+bias;
-                int error=2*r*r+3*g*g+2*b*b;
-                if(error<best) { best=error;map[j]=(byte)i; }
-            }
-        }
-        java.awt.image.IndexColorModel colors=new java.awt.image.IndexColorModel(8,256,palette,0,
-                true,0,java.awt.image.DataBuffer.TYPE_BYTE);
-        BufferedImage icon=new BufferedImage(SIZE,SIZE,BufferedImage.TYPE_BYTE_INDEXED,colors);
-        icon.getRaster().setDataElements(0,0,SIZE,SIZE,map);
-        return icon;
     }
 }

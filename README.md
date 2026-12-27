@@ -4,25 +4,27 @@
 
 <h1 align="center">NiSA 车机桌面</h1>
 
-<p align="center">为我的 2016 款别克昂科拉而做 · Android 4.4.4</p>
+<p align="center"><strong>主适配 Android 4.4</strong> · 最低支持 Android 4.1</p>
 
 <p align="center">
-  <a href="https://github.com/Xzst3/NiSA-Launcher/releases/download/v1.1.30/NisaLauncher_v1.1.30.apk"><strong>下载车机桌面 v1.1.30</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/Xzst3/NiSA-Launcher/releases/download/v1.1.30/Hoax-TV-v1.0.2.apk"><strong>下载电视播放页 v1.0.2</strong></a>
+  <a href="https://github.com/Xzst3/NiSA-Launcher/releases/download/v1.1.37/NisaLauncher_v1.1.37.apk"><strong>下载车机桌面 v1.1.37</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Xzst3/NiSA-Launcher/releases/download/v1.1.37/Hoax-TV-v1.0.9.apk"><strong>下载电视播放页 v1.0.9</strong></a>
   &nbsp; · &nbsp; <a href="docs/guide.md">使用指南</a>
   &nbsp; · &nbsp; <a href="https://github.com/Xzst3/NiSA-Launcher/tree/dev">新版源码在 dev</a>
 </p>
 
 ![日常桌面，车速、专辑封面和月历并排显示，底栏可直接打开应用、壁纸和设置](docs/showcase/daily.webp)
 
-我的昂科拉还在用 Android 4.4.4。我希望屏幕亮起来时能一眼看清车速、认出正在放的歌，点一下就进导航。于是我给它做了三种横屏布局，还把全屏播放页单独做成了一个能用遥控器操作的电视应用。
+为了让老车机焕发第二春，我基于 [NiSA-Launcher](https://github.com/ybshayu/NiSA-Launcher) 重构了桌面界面。三种横屏布局用大字突出车速和歌名，用毛玻璃卡片把常用功能分开，让老屏幕也有现代座舱的观感。
 
-上图是**日常桌面**。在音乐卡片上左右滑动可以切歌，在卡片外滑动可以切换桌面。
+为了让老硬件用起来更流畅，我精简了代码和资源。应用列表、壁纸和设置页等到第一次打开时才加载，图标和壁纸在后台读取，短时间内重复的刷新也会合并。
+
+上图是**日常桌面**。在音乐卡片里左右滑动切歌，在卡片外左右滑动切换桌面。把常用的导航应用拖到底栏，点一下就能出发。
 
 | 全景座舱 | 极简封面 |
 | :---: | :---: |
 | [![全景座舱，中央显示车速、车模、油量和里程](docs/showcase/panorama.webp)](docs/showcase/panorama.webp) | [![极简封面，时钟和音乐波形叠在自选壁纸上](docs/showcase/cover.webp)](docs/showcase/cover.webp) |
-| 放大车速和车模。加速时两侧亮蓝，减速时变红。车机提供油量和里程时，轻点车模可切换显示。 | 壁纸缓缓移动，时钟留在原位。底栏默认 6 秒后收起，从屏幕底部上滑即可唤回。 |
+| 车速和车模居中放大，加速时拖尾亮蓝，减速时变红。图中的油量和里程为演示数据，新版已隐藏。 | 壁纸缓缓移动，时钟留在原位。底栏默认 6 秒后收起，从屏幕底部上滑即可唤回。 |
 
 ## 停车后，长按封面听歌
 
@@ -31,16 +33,17 @@
 | 车机内置播放页 · 星尘光影 | Hoax TV 独立播放页 · 全屏频谱 |
 | :---: | :---: |
 | [![车机横屏播放页，落日封面旁是随音乐变化的八层彩色波形](docs/showcase/player.webp)](docs/showcase/player.webp) | [![电视播放页，顶部只留时间，白色频谱位于进度条上方和屏幕下沿](docs/showcase/tv.webp)](docs/showcase/tv.webp) |
-| 左右滑动切歌，点专辑图打开播放器。使用 Poweramp 或已接入的原车 USB 时可以拖动进度条。 | 遥控器按确定播放或暂停，左右切歌，长按快进或快退，按上切换样式，按下打开 Poweramp。 |
+| 左右滑动切歌，点专辑图打开播放器。接收到 Poweramp 的模式信息后，左侧切换循环，右侧切换随机。 | 按确定播放或暂停，左右切歌，长按快退或快进。按上切换样式，按下打开 Poweramp，长按上、下分别切换随机和循环。 |
 
-**电视上只装 [Hoax TV](https://github.com/Xzst3/NiSA-Launcher/tree/v1.1.30/hoax-tv) 和 Poweramp 就能用。** 电视版最低支持 Android 4.3，两个应用需要装在同一台电视或盒子上。音乐由 Poweramp 播放，Hoax TV 负责显示和控制。车机桌面已内置播放页，无需再装电视版。
+**想在电视上用播放页？** 在同一台 Android 4.3 或更高版本的电视或盒子上安装 [Hoax TV](https://github.com/Xzst3/NiSA-Launcher/tree/v1.1.37/hoax-tv) 和兼容的 Poweramp。Poweramp 负责播放音乐，Hoax TV 负责显示和控制。车机桌面已内置播放页，无需另装电视版。
 
-<sub>截图来自雷电 3.127，分辨率 1920 × 1080，全景座舱采用软件绘制截图。车速、油量、里程、曲目及频谱使用演示数据。实车拖尾根据速度变化绘制，无法反映刹车踏板或动能回收状态。实际频谱需要设备支持音频采集，读不到时会隐藏。</sub>
+<sub>截图来自雷电 3.127，分辨率为 1920 × 1080，展示布局与视觉效果。车速、油量、里程、曲目和频谱使用演示数据。实际频谱依赖系统混音，无有效信号时会隐藏。</sub>
 
 ## 这台车机能用吗？
 
-- **老款安卓横屏车机**　最低 Android 4.1（API 16），目标 Android 4.4（API 19）。布局测试覆盖 800×480、1024×600、1280×720、1920×1080 等 10 种尺寸。
-- **原车数据**　沿用上游 HSAE NTDA3 接口。车速、油量、里程和原车音源取决于主机服务。雷电上已检查界面和 Poweramp 联动，昂科拉 Android 4.4.4 实车数据仍待验证。
+- **横屏车机**　主要适配 Android 4.4（含 4.4.4，目标 API 19），最低支持 Android 4.1（API 16）。布局测试覆盖 800×480、1024×600、1280×720 和 1920×1080 等分辨率。
+- **车速**　优先使用系统 GPS，其次读取高德车机版引导广播中的实时车速。连续 2.6 秒没有有效数据时显示 `--`。拖尾只反映速度变化，无法判断刹车踏板或动能回收状态。请以原车仪表为准。
+- **原车接口**　已移除 HSAE NTDA3 专用服务和诊断轮询。当前版本无法读取原车油量、里程和灯光状态，也未接入原车蓝牙音乐、USB 音源和收音机的专用控制。高德广播解析和 Poweramp 控制仍然保留。[查看接口适配说明](docs/vehicle-adapter.md)
 - **Android 14**　系统会拦截这两个 APK 的常规新安装，详见 [Android 安装限制](https://developer.android.com/about/versions/14/behavior-changes-all?hl=zh-cn#minimum-target-api-level)。
 
 停车后[下载安装包](https://github.com/Xzst3/NiSA-Launcher/releases/latest)，安装并打开「NiSA桌面」。按车机主页键，如果系统弹出桌面选择框，建议先选「仅此一次」，确认能正常返回原桌面后再设为默认。
@@ -51,17 +54,18 @@
 | :---: | :---: |
 | [![控制中心，提供关闭屏幕、连接设置和屏幕模式](docs/showcase/controls.webp)](docs/showcase/controls.webp) | [![桌面外观，提供深浅色、四档磨砂、导航栏图标数量和封面律动选项](docs/showcase/appearance.webp)](docs/showcase/appearance.webp) |
 
-1. **暂时关闭屏幕**　在控制中心点「关闭屏幕」，音乐会继续播放。轻触屏幕或按返回键恢复，液晶背光能否完全熄灭取决于车机。
+1. **暂时关闭屏幕**　在控制中心点「关闭屏幕」，桌面变黑并暂停动效，音乐继续播放。轻触屏幕或按返回键恢复。液晶背光能否完全熄灭取决于车机。
 2. **换布局和配色**　在日常桌面或全景座舱点右上角，选「屏幕模式」或「桌面外观」。深浅配色和四档磨砂会同步到控制中心和封面底栏。
 3. **把导航放到顺手的位置**　在应用列表长按图标，拖到顶部提示框稍停，别松手。回到桌面后拖到想放的位置，后面的图标会依次让位。
-4. **选播放器和律动**　长按专辑封面指定播放器。播放时，日常桌面和全景座舱显示真实频谱。极简封面可选彩色波形、白色音柱或关闭。音源无法读取时自动隐藏。
-5. **换成自己的壁纸**　进入「设置 → 桌面 → 封面壁纸」。日常桌面与全景座舱默认显示日历，长按卡片可以选天气。
+4. **选播放器和律动**　长按音乐卡片的封面或歌名，指定轻点时打开的播放器。日常桌面和全景座舱可显示实时频谱。极简封面可选彩色波形、白色音柱或关闭。
+5. **换成自己的壁纸**　进入「设置 → 桌面 → 封面壁纸」，为极简封面选一张图。
+6. **选择日历或天气**　日常桌面与全景座舱默认显示日历。长按卡片可选天气，轻点天气卡可刷新。城市可手选或按 IP 估算，天气数据来自 [Open-Meteo](https://open-meteo.com/)。
 
-更多操作见[使用指南](docs/guide.md)，包括蓝牙音乐、Poweramp 续播、应用排序和车速来源。
+更多操作见[使用指南](docs/guide.md)，包括指定音乐应用、Poweramp 续播、应用排序和车速来源。
 
 ## 源码与构建
 
-车机桌面当前版本为 [v1.1.30](https://github.com/Xzst3/NiSA-Launcher/tree/v1.1.30)。**继续二次开发，请从 [dev 分支](https://github.com/Xzst3/NiSA-Launcher/tree/dev) 开始。** `main` 的应用代码仍停在 v1.1.8。[查看所有发布版本](https://github.com/Xzst3/NiSA-Launcher/releases)
+**新版源码在 [dev 分支](https://github.com/Xzst3/NiSA-Launcher/tree/dev)。** `main` 同步新版文档，应用代码保留在 v1.1.8。要编译本次发布的桌面和电视版，请使用 [v1.1.37 标签](https://github.com/Xzst3/NiSA-Launcher/tree/v1.1.37)。[查看所有发布版本](https://github.com/Xzst3/NiSA-Launcher/releases)
 
 车机源码在 [launcher](https://github.com/Xzst3/NiSA-Launcher/tree/dev/launcher)，电视版源码与构建说明在 [hoax-tv](https://github.com/Xzst3/NiSA-Launcher/tree/dev/hoax-tv)。两者独立构建，分别安装。
 
@@ -79,6 +83,8 @@ build.cmd
 
 ## 致谢与许可
 
-基于 [ybshayu/NiSA-Launcher](https://github.com/ybshayu/NiSA-Launcher) 二次开发。感谢原作者开放车机服务接口和源码。玻璃边缘与封面动效参考 [Aerial Lite](https://github.com/pengchujin/aerial-tv/tree/main/lite)，应用管理参考 [Lawnchair](https://github.com/LawnchairLauncher/Launcher) 和 [Fossify Launcher](https://github.com/FossifyOrg/Launcher)。
+感谢 [ybshayu/NiSA-Launcher](https://github.com/ybshayu/NiSA-Launcher) 开放源码。毛玻璃效果、封面动效和天气实现参考 [Aerial Lite](https://github.com/pengchujin/aerial-tv/tree/main/lite)，应用管理参考 [Lawnchair](https://github.com/LawnchairLauncher/Launcher) 和 [Fossify Launcher](https://github.com/FossifyOrg/Launcher)。
 
-个人改版，与别克、通用汽车及相关厂商无隶属或合作关系。代码沿用 [GPL-3.0](LICENSE)，保留[原项目声明](NOTICE)。[Inter 字体许可](launcher/app/src/main/assets/cockpit/Inter-OFL.txt) · [Material 图标许可](launcher/app/src/main/assets/cockpit/Material-LICENSE.txt)。第三方壁纸、专辑封面和商标归各自权利人所有。
+代码沿用 [GPL-3.0](LICENSE)，保留[原项目声明](NOTICE)。[Inter 字体许可](launcher/app/src/main/assets/cockpit/Inter-OFL.txt) · [Material 图标许可](launcher/app/src/main/assets/cockpit/Material-LICENSE.txt) · [天气数据与相关许可](https://github.com/Xzst3/NiSA-Launcher/blob/v1.1.37/launcher/app/src/main/assets/weather/NOTICE.txt)。第三方壁纸、专辑封面和商标归各自权利人所有。
+
+本项目为个人开源改版，与别克、通用汽车及相关厂商无隶属、合作或授权关系。

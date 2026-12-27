@@ -11,7 +11,6 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import io.github.ybshayu.ns.data.DataHub;
-import io.github.ybshayu.ns.data.Heading;
 import io.github.ybshayu.ns.ui.IconPaths;
 import io.github.ybshayu.ns.ui.IconView;
 import io.github.ybshayu.ns.ui.Ui;
@@ -69,8 +68,8 @@ public final class StatusBar extends FrameLayout {
             if(v.getTag()==null||((Integer)v.getTag())!=color){v.setColor(color);v.setTag(color);}
         }
         void refresh(){
-            icon(gps,"gps",Heading.bearing()>=0||hub.carPos.valid());
-            icon(bt,"bt",hub.conn.bluetooth||hub.conn.phoneConnected||hub.isBtMusicConnected());
+            icon(gps,"gps",hub.locationActive());
+            icon(bt,"bt",hub.conn.bluetooth||hub.conn.phoneConnected);
             icon(wifi,"wifi",hub.conn.wifi);
             divider.setVisibility(bt.getVisibility()==GONE&&gps.getVisibility()==GONE&&wifi.getVisibility()==GONE?GONE:VISIBLE);
         }

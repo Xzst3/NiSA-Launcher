@@ -5,11 +5,19 @@ final class ListeningLayout {
     static final int NONE=0, BACK=1, ALBUM=2, WAVE=3, SEEK=4, PREV=5, PLAY=6, NEXT=7, STYLE=8;
     static final int TOGGLE_TOOLS=9;
     boolean toolsVisible=true;
+    static final int REPEAT=10, SHUFFLE=11;
+    static boolean modeKey(int key){return key==REPEAT||key==SHUFFLE;}
     static final int SIMPLE=0, DESKTOP=1, STARS=2;
     static final String[] STYLES={"简洁","全屏频谱","星尘光影"};
     int screenWidth,screenBottom;
     float left, top, side, x, w, title, artist, wave, track, time, controls;
     float center, step, size;
+    private boolean modes;
+    void showModes(boolean visible){
+        modes=visible;
+        step=visible?Math.min(w*.195f,148):Math.min(w*.33f,218);
+        center=x+w*.5f;
+    }
 
     void fit(int width, int height) {
         screenWidth=width;screenBottom=height;
@@ -22,8 +30,7 @@ final class ListeningLayout {
         // Keep the columns together and leave a little extra room for the top controls.
         top=(height-side)*.5f+12f;
         x=left+side+gap;
-        center=x+w*.5f;
-        step=Math.min(w*.33f,218);
+        showModes(modes);
         size=Math.min(1.14f,side/442);
         title=top+side*.111f;
         artist=top+side*.257f;
@@ -51,7 +58,10 @@ final class ListeningLayout {
         if(Math.abs(py-track)<=30*size)return SEEK;
         if(Math.abs(py-wave)<=32*size)return WAVE;
         if(Math.abs(py-controls)<=61*size){
-            for(int i=-1;i<=1;i++)if(Math.abs(px-center-i*step)<=66*size)return PLAY+i;
+            if(step<=0)return NONE;
+            int i=Math.round((px-center)/step);
+            if(Math.abs(i)>(modes?2:1)||Math.abs(px-center-i*step)>66*size)return NONE;
+            return i==-2?REPEAT:i==2?SHUFFLE:PLAY+i;
         }
         return NONE;
     }

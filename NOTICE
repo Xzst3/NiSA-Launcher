@@ -36,3 +36,9 @@ content.
 
 商标、标志、截图、照片、角色美术、壁纸及其他第三方媒体仍归各自权利人所有。
 本项目的 GPLv3 许可证不授予任何第三方内容的使用权。
+
+WEATHER / 天气
+
+Weather data by Open-Meteo (https://open-meteo.com/). See
+launcher/app/src/main/assets/weather/NOTICE.txt for the attribution to Aerial Lite,
+GeoNames, certificate sources and the full MIT license included with the APK.

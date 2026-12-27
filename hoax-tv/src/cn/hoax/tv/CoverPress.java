@@ -33,6 +33,8 @@ final class CoverPress {
         if(!player)return IGNORE;
         float dx=px-x,dy=py-y;
         if(key==ListeningLayout.SEEK)return ListeningLayout.SEEK;
+        if(ListeningLayout.modeKey(key))
+            return !swipe&&key==endKey?key:IGNORE;
         if(Math.abs(dx)>84&&Math.abs(dx)>1.5f*Math.abs(dy))
             return dx<0?ListeningLayout.NEXT:ListeningLayout.PREV;
         if(swipe||endKey!=key)return IGNORE;

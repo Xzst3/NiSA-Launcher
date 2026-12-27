@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 导航卡顶部玻璃卡（夜间 8% 白） -->
-<shape
-  xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="#14ffffff" />
-    <corners android:radius="18.0dip" />
-</shape>

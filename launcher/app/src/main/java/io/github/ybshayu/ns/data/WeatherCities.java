@@ -1,21 +1,13 @@
 package io.github.ybshayu.ns.data;
 
-/**
- * 天气城市表（省 + 主要城市，共 88 个）。
- *
- * <p>为什么要有这张表：高德天气接口只认行政区划码（adcode），而 adcode 里
- * **没有城市名**——接口返回的数据只有天气本身。自动定位（GPS / IP + 高德逆地理编码）
- * 是首选，一旦定位失败或定位到了隔壁城市，用户得有个地方能手动指定。
- *
- * <p>表里每个码都在 2026-10-14 用天气接口逐个验证过（88/88 有返回），
- * 用的是 GB/T 2260 行政区划码。
- */
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.Reader;
+
+/** Keep existing city IDs for preferences only. All name and coordinate lookups stay local. */
 public final class WeatherCities {
+    private WeatherCities() {}
 
-    private WeatherCities() {
-    }
-
-    /** {城市名, adcode}。 */
     public static final String[][] LIST = {
             {"北京", "110000"}, {"上海", "310000"}, {"天津", "120000"}, {"重庆", "500000"},
             {"石家庄", "130100"}, {"太原", "140100"}, {"呼和浩特", "150100"},
@@ -47,4 +39,58 @@ public final class WeatherCities {
             {"兰州", "620100"}, {"天水", "620500"},
             {"西宁", "630100"}, {"银川", "640100"}, {"乌鲁木齐", "650100"},
     };
+
+    static String nameFor(int id) {
+        for (String[] pair : LIST) if (id == Integer.parseInt(pair[1])) return pair[0];
+        return "";
+    }
+
+    static final class Place {
+        final String city;
+        final double lat, lon;
+
+        Place(String city, double lat, double lon) {
+            if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180))
+                throw new IllegalArgumentException("Invalid weather location");
+            this.city = city == null || city.isEmpty() ? "本地" : city;
+            this.lat = Math.round(lat * 100) / 100d;
+            this.lon = Math.round(lon * 100) / 100d;
+        }
+    }
+
+    // The GeoNames rows are ordered by rank then population. Read once per location
+    // change, off the main thread. Do not keep thousands of city objects in memory.
+    static Place lookup(Reader source, Place guess, String manual) throws IOException {
+        BufferedReader rows = new BufferedReader(source);
+        Place match = null, nearby = null;
+        double best = 80 * 80, closest = 20 * 20;
+        int bestRank = Integer.MAX_VALUE;
+        String prefix = guess == null ? manual + "\t" : null;
+        String line;
+        while ((line = rows.readLine()) != null) {
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            if (prefix != null && !line.startsWith(prefix)) continue;
+            String[] parts = line.split("\t");
+            if (parts.length != 5) continue;
+            double lat = Integer.parseInt(parts[2]) / 100d;
+            if (guess != null && Math.abs(guess.lat - lat) > .73) continue;
+            double lon = Integer.parseInt(parts[3]) / 100d;
+            if (guess == null) return new Place(parts[0], lat, lon);
+            double x = (guess.lon - lon) * Math.cos(Math.toRadians((guess.lat + lat) * .5));
+            double y = guess.lat - lat;
+            double distance = (x * x + y * y) * 111.2 * 111.2;
+            if (distance <= best && (parts[1].equalsIgnoreCase(guess.city) || parts[0].equals(guess.city))) {
+                best = distance;
+                match = new Place(parts[0], lat, lon);
+            }
+            int rank = Integer.parseInt(parts[4]);
+            if (distance <= 400 && (rank < bestRank || rank == bestRank && distance < closest)) {
+                bestRank = rank;
+                closest = distance;
+                nearby = new Place(parts[0], lat, lon);
+            }
+        }
+        if (guess == null) throw new IOException("城市未收录");
+        return match != null ? match : nearby != null ? nearby : guess;
+    }
 }

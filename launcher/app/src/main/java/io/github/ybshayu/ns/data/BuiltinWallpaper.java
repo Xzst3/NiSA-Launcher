@@ -16,6 +16,7 @@ public enum BuiltinWallpaper {
     public final String file;
     public final String label;
     private WeakReference<Bitmap> cached;
+    private int cachedSample;
 
     BuiltinWallpaper(String file, String label) {
         this.file = file;
@@ -34,19 +35,44 @@ public enum BuiltinWallpaper {
     // Both home and cover can request the same file. Keep only a weak reference
     // here so a picture can be reclaimed when neither surface uses it.
     public synchronized Bitmap screen(Context context) {
-        Bitmap bitmap = cached == null ? null : cached.get();
-        if (bitmap != null && !bitmap.isRecycled()) return bitmap;
         DisplayMetrics d = context.getResources().getDisplayMetrics();
-        int width = Math.max(d.widthPixels, d.heightPixels);
-        int sample = width <= 960 ? 4 : width <= 1920 || Runtime.getRuntime().maxMemory() < 160L*1024*1024 ? 2 : 1;
+        // lol.jpg is 3840 x 2160. Apply the same heap limit as imported wallpaper.
+        int sample = WallpaperSize.screen(3840, 2160, d.widthPixels, d.heightPixels,
+                Runtime.getRuntime().maxMemory());
+        Bitmap bitmap = cached == null ? null : cached.get();
+        if (sample == cachedSample && bitmap != null && !bitmap.isRecycled()) return bitmap;
         bitmap = decode(context, sample);
         if (bitmap == null) bitmap = decode(context, sample * 2);
-        if (bitmap != null) cached = new WeakReference<Bitmap>(bitmap);
+        if (bitmap != null) {
+            cached = new WeakReference<Bitmap>(bitmap);
+            cachedSample = sample;
+        }
         return bitmap;
     }
 
-    public Bitmap thumb(Context context) {
-        return decode(context, 16);
+    /** Called on a loader thread for imported day/night images, video posters and covers. */
+    public static Bitmap fromFile(Context context, String path) {
+        if (path == null || path.length() == 0) return null;
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, o);
+            DisplayMetrics d = context.getResources().getDisplayMetrics();
+            o.inSampleSize = WallpaperSize.screen(o.outWidth, o.outHeight,
+                    d.widthPixels, d.heightPixels, Runtime.getRuntime().maxMemory());
+            if (o.inSampleSize == 0) return null;
+            o.inJustDecodeBounds = false;
+            try { return BitmapFactory.decodeFile(path, o); }
+            catch (OutOfMemoryError low) {
+                o.inSampleSize *= 2;
+                return BitmapFactory.decodeFile(path, o);
+            }
+        } catch (RuntimeException unavailable) { return null; }
+        catch (OutOfMemoryError low) { return null; }
+    }
+
+    public Bitmap thumb(Context context, boolean preview) {
+        return decode(context, preview ? 8 : 16);
     }
 
     private Bitmap decode(Context context, int sample) {

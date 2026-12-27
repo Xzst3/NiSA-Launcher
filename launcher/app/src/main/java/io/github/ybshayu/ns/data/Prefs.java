@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import org.json.JSONArray;
-import org.json.JSONObject;
 
 /**
  * 桌面持久化。所有"用户改过的东西"都落在这里：
@@ -114,22 +113,11 @@ public final class Prefs {
 
     /** 用户固定的常用应用包名，按固定顺序。 */
     public java.util.ArrayList<String> getFavApps() {
-        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
-        try {
-            JSONArray arr = new JSONArray(sp.getString(K_FAV, "[]"));
-            for (int i = 0; i < arr.length(); i++) {
-                String p = arr.optString(i);
-                if (p != null && p.length() > 0) out.add(p);
-            }
-        } catch (Throwable ignored) {
-        }
-        return out;
+        return readPkgList(K_FAV);
     }
 
     public void setFavApps(java.util.ArrayList<String> list) {
-        JSONArray arr = new JSONArray();
-        for (String s : list) arr.put(s);
-        sp.edit().putString(K_FAV, arr.toString()).apply();
+        writePkgList(K_FAV, list);
     }
 
     /** 切换常用状态；返回 true 表示切换后处于"已固定"。 */
@@ -230,22 +218,6 @@ public final class Prefs {
         sp.edit().putBoolean(K_NAV_MODE, on).apply();
     }
 
-    /* ---------- 导航/巡航信息显示开关（v2.4.4，两个主页分别控制） ---------- */
-
-    private static final String K_NAVINFO_CARDS = "navInfoCards";
-    private static final String K_NAVINFO_INFO = "navInfoInfo";
-
-    /** @param page 0 = 卡片主页，1 = 信息页 */
-    public boolean getNavInfoOn(int page) {
-        return sp.getBoolean(page == 1 ? K_NAVINFO_INFO : K_NAVINFO_CARDS, true);
-    }
-
-    public void setNavInfoOn(int page, boolean on) {
-        sp.edit().putBoolean(page == 1 ? K_NAVINFO_INFO : K_NAVINFO_CARDS, on).apply();
-    }
-
-    /* ---------- 主页双页布局（v1.7.0：卡片式 / 信息页） ---------- */
-
     private static final String K_HOME_PAGE = "homePage";
 
     /** 0 = 卡片式（默认），1 = 信息页，2 = 极简模式（v1.9.0）。左右滑动切换，记住上次选哪套。 */
@@ -258,31 +230,7 @@ public final class Prefs {
         sp.edit().putInt(K_HOME_PAGE, index).apply();
     }
 
-    /* ---------- 极简模式三卡（v1.9.0） ---------- */
-
-    private static final String K_MINIM_SLOTS = "minimSlots";
-    private static final String K_MINIM_EXPAND = "minimExpand";
-
-    /** 三槽卡型，逗号分隔（0导航 1音乐 2天气应用）。空 = 用默认。 */
-    public String getMinimSlots() {
-        return sp.getString(K_MINIM_SLOTS, "");
-    }
-
-    public void setMinimSlots(String s) {
-        sp.edit().putString(K_MINIM_SLOTS, s == null ? "" : s).apply();
-    }
-
-    /** 展开槽：-1 全收起，0..2 对应槽位。 */
-    public int getMinimExpand() {
-        return sp.getInt(K_MINIM_EXPAND, -1);
-    }
-
-    public void setMinimExpand(int idx) {
-        sp.edit().putInt(K_MINIM_EXPAND, idx).apply();
-    }
-
-    /* ---------- 快捷面板（卡片主页两侧上滑弹出的 2×2 四应用，与常用应用独立保存） ---------- */
-
+    // Quick panel slots.
     private static final String K_QUICK_APPS = "quickApps";
 
     /** 快捷面板的四个应用包名，固定 4 格顺序；空串 = 该格未设置。 */
@@ -324,14 +272,12 @@ public final class Prefs {
         sp.edit().putBoolean(K_HOME_LOCK, on).apply();
     }
 
-    /* ---------- 天气（高德官网接口，见 WeatherProvider） ---------- */
+    /* ---------- 天气与城市偏好 ---------- */
     private static final String K_WEA_MANUAL_ADCODE = "weaManualAdcode";
     private static final String K_WEA_MANUAL_NAME = "weaManualName";
-    private static final String K_WEA_ADCODE = "weaAdcode";
-    private static final String K_WEA_CITY = "weaCity";
     private static final String K_WEA_CACHE = "weaCache";
 
-    /** 用户手动指定的城市（0 = 自动定位）。 */
+    /** 用户手动指定的城市（0 = 按 IP 估算）。 */
     public int getWeatherManualAdcode() {
         return sp.getInt(K_WEA_MANUAL_ADCODE, 0);
     }
@@ -343,23 +289,6 @@ public final class Prefs {
     public void setWeatherManual(int adcode, String name) {
         sp.edit().putInt(K_WEA_MANUAL_ADCODE, adcode)
                 .putString(K_WEA_MANUAL_NAME, name == null ? "" : name).apply();
-    }
-
-    /** 最近一次解析成功、且天气接口认的 adcode（定位失败时的兜底）。 */
-    public int getWeatherAdcode() {
-        return sp.getInt(K_WEA_ADCODE, 0);
-    }
-
-    public void setWeatherAdcode(int adcode) {
-        sp.edit().putInt(K_WEA_ADCODE, adcode).apply();
-    }
-
-    public String getWeatherCity() {
-        return sp.getString(K_WEA_CITY, "");
-    }
-
-    public void setWeatherCity(String city) {
-        sp.edit().putString(K_WEA_CITY, city == null ? "" : city).apply();
     }
 
     /** 上次成功的天气快照（JSON），冷启动先拿它垫着，不用干等网络。 */

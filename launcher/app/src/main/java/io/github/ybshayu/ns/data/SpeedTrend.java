@@ -5,21 +5,24 @@ package io.github.ybshayu.ns.data;
  * not brake pedal activation or actual regeneration. All times are elapsed ms.
  */
 public final class SpeedTrend {
-    // Prefer confirmed speed callbacks to slower polls. GPS and guide speeds
-    // are only used if the preferred input has stopped sending valid samples.
-    public static final int VEHICLE = 1, POLL = 2, DIAG = 3, GPS = 4, GUIDE = 5;
-    private static final long TIMEOUT = 2600L;
+    // The stock desktop receives GPS and Amap guidance only. Vehicle speed is reserved.
+    public static final int VEHICLE=1, GPS=2, GUIDE=3;
+    static final long TIMEOUT=2600L;
     private int source;
     private long last = -1;
     private double filtered, rate;
     private int trend;
     private float speed = -1f;
 
-    public synchronized void sample(int input, float kmh, long now) {
+    synchronized void disconnected() {
+        if(source==VEHICLE){source=0;last=-1;speed=-1;trend=0;rate=filtered=0;}
+    }
+
+    public synchronized boolean sample(int input, float kmh, long now) {
         if (input < VEHICLE || input > GUIDE || !(kmh >= 0 && kmh <= 350)
-                || now < 0 || now < last) return;
+                || now < 0 || now < last) return false;
         boolean fresh = last >= 0 && now - last <= TIMEOUT;
-        if (fresh && (input > source || (input == source && now == last))) return;
+        if(fresh&&(input>source||(input==source&&now==last)))return false;
         // GPS drifts at rest. Never differentiate readings across sources or gaps.
         speed = kmh <= (input == GPS ? 3f : 1f) ? 0f : kmh;
         if (!fresh || input != source || speed == 0f) {
@@ -38,6 +41,12 @@ public final class SpeedTrend {
         }
         source = input;
         last = now;
+        return true;
+    }
+
+    /** Only a live source is reported in Settings. This does not probe the vehicle. */
+    public synchronized int sourceAt(long now) {
+        return speedKmh(now)<0 ? 0 : source;
     }
 
     /** -1 indicates no recent data. Never present a stale reading as measured zero. */

@@ -70,8 +70,16 @@ public class ANaviReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
-        int keyType = intent.getIntExtra("KEY_TYPE", -1);
+        // KitKat's typed getters return the fallback on a type mismatch. Inspect the
+        // actual values from a single Bundle copy, including string-valued broadcasts.
+        android.os.Bundle extras = intent.getExtras();
+        if (extras == null) return;
+        int keyType = NavNumber.integer(extras.get("KEY_TYPE"), -1);
         hub.countKeyType(keyType);   // 60s histogram in FlightLog
+        // No current desktop draws these overlays. Avoid parsing large JSON broadcasts
+        // on the main thread. Always keep guide speed, position and route state.
+        if ((keyType == KEY_LANE || keyType == KEY_TMC || keyType == KEY_TRAFFIC_LIGHT)
+                && !hub.navigationDiagnostics()) return;
         if (keyType == KEY_TRAFFIC_LIGHT) {
             // v3.5.4: raw 60073 sample (max once per 5 s - the frame itself
             // arrives at most ~13/min) for the dir-semantics evidence drive
@@ -84,117 +92,73 @@ public class ANaviReceiver extends BroadcastReceiver {
             // (-1 = "no light") whenever the value arrived as a string, which
             // actively blanked a lamp we already knew about.
             hub.updateTrafficLight(
-                    intExtra(intent, "trafficLightStatus", -1),
-                    intExtra(intent, "redLightCountDownSeconds", 0),
-                    intExtra(intent, "greenLightLastSecond", 0),
-                    intExtra(intent, "dir", 0),
-                    intExtra(intent, "waitRound", 0));
+                    NavNumber.integer(extras.get("trafficLightStatus"), -1),
+                    NavNumber.integer(extras.get("redLightCountDownSeconds"), 0),
+                    NavNumber.integer(extras.get("greenLightLastSecond"), 0),
+                    NavNumber.integer(extras.get("dir"), 0),
+                    NavNumber.integer(extras.get("waitRound"), 0));
         } else if (keyType == KEY_GUIDE) {
             // v3.3.3: this Amap build delivers the usable distance in
             // SEG_REMAIN_DIS - NEXT_SEG_REMAIN_DIS stays 0 for the whole first
             // leg, which is why the banner read "前方 0m"; SEG_REMAIN_DIS
             // carries the usable distance in that case.
-            int seg = intExtra(intent, "NEXT_SEG_REMAIN_DIS", -1);
-            int segAlt = intExtra(intent, "SEG_REMAIN_DIS", -1);
+            int seg = NavNumber.integer(extras.get("NEXT_SEG_REMAIN_DIS"), -1);
+            int segAlt = NavNumber.integer(extras.get("SEG_REMAIN_DIS"), -1);
             if (seg <= 0 && segAlt > 0) seg = segAlt;
             /* v1.9.11：个别高德版本用 65/66 表示左前/右前 */
-            int icon = intExtra(intent, "ICON", -1);
-            int newIcon = intExtra(intent, "NEW_ICON", -1);
+            int icon = NavNumber.integer(extras.get("ICON"), -1);
+            int newIcon = NavNumber.integer(extras.get("NEW_ICON"), -1);
             if (icon == 65) icon = 4; else if (icon == 66) icon = 5;
             if (newIcon == 65) newIcon = 4; else if (newIcon == 66) newIcon = 5;
             /* v1.9.11：CAMERA_SPEED < 20 视为无效，别拿 0/1 当限速显示 */
-            int camSpeed = intExtra(intent, "CAMERA_SPEED", -1);
+            int camSpeed = NavNumber.integer(extras.get("CAMERA_SPEED"), -1);
             if (camSpeed < 20) camSpeed = -1;
             /* v1.9.30：高德 10001 自带车辆经纬度（CAR_LATITUDE/CAR_LONGITUDE），
              * 天气跟随城市优先用它；实车是否带值由下一次日志确认。 */
-            double carLat = doubleExtra(intent, "CAR_LATITUDE", Double.NaN);
-            double carLon = doubleExtra(intent, "CAR_LONGITUDE", Double.NaN);
+            double carLat = NavNumber.decimal(extras.get("CAR_LATITUDE"));
+            double carLon = NavNumber.decimal(extras.get("CAR_LONGITUDE"));
             if (!Double.isNaN(carLat) && !Double.isNaN(carLon)) {
                 hub.updateCarPosition(carLat, carLon);
             }
             hub.updateGuide(
-                    intent.getStringExtra("CUR_ROAD_NAME"),
-                    intent.getStringExtra("NEXT_ROAD_NAME"),
-                    intent.getStringExtra("NEXT_NEXT_ROAD_NAME"),
+                    extras.getString("CUR_ROAD_NAME"),
+                    extras.getString("NEXT_ROAD_NAME"),
+                    extras.getString("NEXT_NEXT_ROAD_NAME"),
                     icon,
                     newIcon,
-                    intExtra(intent, "NEXT_NEXT_TURN_ICON", -1),
+                    NavNumber.integer(extras.get("NEXT_NEXT_TURN_ICON"), -1),
                     seg,
-                    intExtra(intent, "NEXT_SEG_REMAIN_TIME", -1),
-                    intExtra(intent, "ROUTE_REMAIN_DIS", -1),
-                    intExtra(intent, "ROUTE_REMAIN_TIME", -1),
-                    intExtra(intent, "LIMITED_SPEED", 0),
-                    intExtra(intent, "CAMERA_DIST", -1),
-                    intExtra(intent, "CAMERA_TYPE", -1),
+                    NavNumber.integer(extras.get("NEXT_SEG_REMAIN_TIME"), -1),
+                    NavNumber.integer(extras.get("ROUTE_REMAIN_DIS"), -1),
+                    NavNumber.integer(extras.get("ROUTE_REMAIN_TIME"), -1),
+                    NavNumber.integer(extras.get("LIMITED_SPEED"), 0),
+                    NavNumber.integer(extras.get("CAMERA_DIST"), -1),
+                    NavNumber.integer(extras.get("CAMERA_TYPE"), -1),
                     camSpeed,
-                    intExtra(intent, "CUR_SPEED", -1),
-                    intExtra(intent, "CAR_DIRECTION", -1),
-                    intExtra(intent, "ROUTE_ALL_DIS", -1),
-                    intExtra(intent, "ROUTE_ALL_TIME", -1),
-                    intExtra(intent, "ROUNG_ABOUT_NUM", 0));
+                    NavNumber.integer(extras.get("CUR_SPEED"), -1),
+                    NavNumber.integer(extras.get("CAR_DIRECTION"), -1),
+                    NavNumber.integer(extras.get("ROUTE_ALL_DIS"), -1),
+                    NavNumber.integer(extras.get("ROUTE_ALL_TIME"), -1),
+                    NavNumber.integer(extras.get("ROUNG_ABOUT_NUM"), 0));
         } else if (keyType == KEY_LANE) {
             // v3.5.4: raw 13012 sample (max once per 10 s) - shows what the
             // disabled/invalid frames really look like
             long now = android.os.SystemClock.elapsedRealtime();
             if (now - lastLaneRawAt > 10000) {
                 lastLaneRawAt = now;
-                String laneJson = intent.getStringExtra("EXTRA_DRIVE_WAY");
+                String laneJson = extras.getString("EXTRA_DRIVE_WAY");
                 hub.logPublic("LANE", "原始 " + (laneJson == null ? "null"
                         : laneJson.length() > 400 ? laneJson.substring(0, 400) + ".."
                         : laneJson));
             }
-            parseLanes(intent.getStringExtra("EXTRA_DRIVE_WAY"));
+            parseLanes(extras.getString("EXTRA_DRIVE_WAY"));
         } else if (keyType == KEY_TMC) {
-            parseTmc(intent.getStringExtra("EXTRA_TMC_SEGMENT"));
+            parseTmc(extras.getString("EXTRA_TMC_SEGMENT"));
         } else if (keyType == KEY_CRUISE_ROAD) {
-            hub.updateCruiseRoad(intent.getStringExtra("curRoadName"));
+            hub.updateCruiseRoad(extras.getString("curRoadName"));
         } else if (keyType == KEY_AMAP_STATE) {
-            hub.updateAmapState(intExtra(intent, "EXTRA_STATE", -1));
+            hub.updateAmapState(NavNumber.integer(extras.get("EXTRA_STATE"), -1));
         }
-    }
-
-    // ---------------------------------------------------------------- extras
-
-    /** v3.3.3: extras arrive as int, string or float depending on the build. */
-    private static int intExtra(Intent it, String key, int def) {
-        try {
-            return it.getIntExtra(key, def);
-        } catch (Throwable t) {
-            return numExtra(it, key, def);
-        }
-    }
-
-    private static int numExtra(Intent it, String key, int def) {
-        try {
-            String s = it.getStringExtra(key);
-            if (s != null) return (int) Float.parseFloat(s.trim());
-        } catch (Throwable ignored) {
-        }
-        return def;
-    }
-
-    /** v1.9.30: double extras (CAR_LATITUDE/CAR_LONGITUDE) - string/double/float/int tolerant. */
-    private static double doubleExtra(Intent it, String key, double def) {
-        /* 先试字符串：getDoubleExtra 遇到字符串 extra 会直接返回默认值而不抛异常，
-         * 如果放在前面，字符串分支就永远走不到。 */
-        try {
-            String s = it.getStringExtra(key);
-            if (s != null) return Double.parseDouble(s.trim());
-        } catch (Throwable ignored) {
-        }
-        try {
-            return it.getDoubleExtra(key, def);
-        } catch (Throwable ignored) {
-        }
-        try {
-            return it.getFloatExtra(key, (float) def);
-        } catch (Throwable ignored) {
-        }
-        try {
-            return it.getIntExtra(key, (int) def);
-        } catch (Throwable ignored) {
-        }
-        return def;
     }
 
     // ---------------------------------------------------------------- TMC

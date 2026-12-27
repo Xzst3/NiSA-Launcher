@@ -12,9 +12,11 @@ import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -29,25 +31,20 @@ import io.github.ybshayu.ns.data.BuiltinWallpaper;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
-/**
- * 壁纸页（规范 §5/§9）。
- *
- * - 昼夜双槽：内置壁纸与用户图片；点=设昼间，长按=设夜间
- * - 每槽独立「恢复默认」按钮
- * - 「我的图片」网格 + 「添加壁纸」打开**内置文件选择器**（逐层浏览，不自动递归扫描）
- * - 缩略图 LRU 缓存 + 双线程解码，U 盘插拔自动清缓存
- * - 冷启动时把还在 U 盘上的旧壁纸路径迁回内部存储
- */
+/** Day/night wallpaper slots, local library and removable-media picker. */
 public class WallpaperPage extends Page {
 
     public interface Listener {
@@ -58,7 +55,13 @@ public class WallpaperPage extends Page {
     }
 
     /* ---------- 缩略图：全页共用一个缓存与线程池 ---------- */
-    private static final LruCache<String, Bitmap> THUMB_CACHE = new LruCache<String, Bitmap>(24);
+    private static final int CACHE_BYTES = (int) Math.min(8L << 20,
+            Math.max(1L << 20, Runtime.getRuntime().maxMemory() / 16));
+    private static final LruCache<String, Bitmap> THUMB_CACHE = new LruCache<String, Bitmap>(CACHE_BYTES) {
+        @Override protected int sizeOf(String key, Bitmap value) { return value.getByteCount(); }
+    };
+
+    public static void trimMemory() { THUMB_CACHE.evictAll(); }
     private static final ExecutorService THUMB_POOL = Executors.newFixedThreadPool(2);
 
     /* v1.9.24：自动扫描上限与壁纸门槛（横屏、至少 1280×720、≤30MB） */
@@ -82,10 +85,12 @@ public class WallpaperPage extends Page {
 
     /* 文件选择器状态 */
     private FrameLayout picker;
-    private LinearLayout pickerList;
+    private ListView pickerList;
+    private TextView pickerHint;
+    private View[] shortcuts;
     private TextView pickerPath;
     private File pickerDir;
-    private final List<String> picked = new ArrayList<String>();
+    private final Set<String> picked = new LinkedHashSet<String>();
     private TextView pickedCount;
     private int targetSlot = -1;
     private boolean pickerDynamic;
@@ -95,23 +100,45 @@ public class WallpaperPage extends Page {
     }
     private boolean importing;
 
-    /* v1.9.24：自动扫描（U 盘 + 车机）的取消令牌；切到手动目录时作废旧扫描结果 */
+    // Directory reads and auto-scans share one worker. Keep only the newest pending request.
+    private final ThreadPoolExecutor browser = new ThreadPoolExecutor(0, 1, 12, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<Runnable>(1), new ThreadPoolExecutor.DiscardOldestPolicy());
+    private Future<?> browsing;
     private volatile int scanToken;
 
-    /** 一张扫描命中的壁纸（缓存分辨率与来源，网格直接用，避免 UI 线程重复解码）。 */
     private static final class ScanItem {
         final File file;
         final int w, h;
-        final boolean usb;
-        ScanItem(File f, int w, int h, boolean usb) {
-            this.file = f; this.w = w; this.h = h; this.usb = usb;
+        final boolean usb, directory;
+        ScanItem(File file, int w, int h, boolean usb) {
+            this.file = file; this.w = w; this.h = h; this.usb = usb;
+            directory = false;
+        }
+        ScanItem(File file, boolean directory) {
+            this.file = file; this.directory = directory;
+            w = h = 0; usb = false;
         }
     }
 
-    private BroadcastReceiver mediaWatcher;
+    private final Runnable reloadMedia = new Runnable() {
+        public void run() {
+            if (isShown()) rebuild();
+            if (picker != null && !importing) {
+                shortcuts[0].setTag(null);
+                browse(pickerDir);
+            }
+        }
+    };
+    private final BroadcastReceiver mediaWatcher = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            THUMB_CACHE.evictAll();
+            main.removeCallbacks(reloadMedia);
+            main.postDelayed(reloadMedia, 1200);
+        }
+    };
 
     public WallpaperPage(Context c) {
-        super(c, "壁纸", "点=设昼间 · 长按=设夜间");
+        super(c);
 
         LinearLayout wrap = Ui.row(c);
         body.addView(wrap, Ui.lp(LayoutParams.MATCH_PARENT, 0, 1f));
@@ -167,47 +194,25 @@ public class WallpaperPage extends Page {
         slots.addView(library, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         wrap.addView(sv, Ui.lp(0, LayoutParams.MATCH_PARENT, 1f));
 
-        /* U 盘插拔 → 清缩略图缓存并重建 */
-        mediaWatcher = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                String a = intent.getAction();
-                if (a != null && a.endsWith("MEDIA_MOUNTED")) {
-                    THUMB_CACHE.evictAll();
-                    main.postDelayed(new Runnable() {
-                        public void run() {
-                            rebuild();
-                        }
-                    }, 2000);
-                }
-            }
-        };
-        IntentFilter mf = new IntentFilter();
-        mf.addAction("android.intent.action.MEDIA_MOUNTED");
-        mf.addDataScheme("file");
-        try {
-            c.registerReceiver(mediaWatcher, mf);
-        } catch (Throwable ignored) {
-        }
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        cancelBrowse();
+        main.removeCallbacks(reloadMedia);
+        getViewTreeObserver().removeOnScrollChangedListener(scroll);
+        main.removeCallbacks(bindVisible);
+        updatePending = false;
+        listener = null;
         super.onDetachedFromWindow();
         try {
-            if (mediaWatcher != null) getContext().unregisterReceiver(mediaWatcher);
+            getContext().unregisterReceiver(mediaWatcher);
         } catch (Throwable ignored) {
         }
-        mediaWatcher = null;
     }
 
     public void setListener(Listener l) {
         listener = l;
-    }
-
-    /** v2.4.5：调试用 —— 直接打开文件选择器（手机上 adb 点击被系统拦，用它截图核对布局）。 */
-    public void openPickerForDebug() {
-        showPicker();
     }
 
     /** 离开页面时收起浮层（删除确认 / 文件选择器）。 */
@@ -224,36 +229,32 @@ public class WallpaperPage extends Page {
 
     public void dismissOverlays() {
         dismissDeleteOverlay();
+        closePicker();
+    }
+
+    private void cancelBrowse() {
         scanToken++;
-        if (picker != null) picker.setVisibility(GONE);
+        if (browsing != null) {
+            browsing.cancel(true);
+            browser.getQueue().clear();
+        }
+        browsing = null;
+    }
+
+    private void closePicker() {
+        cancelBrowse();
+        if (picker != null) removeView(picker);
+        picker = null;
+        pickerList = null;
+        pickerDir = null;
+        shortcuts = null;
+        pickerHint = pickerPath = pickedCount = confirmButton = null;
+        picked.clear();
     }
 
     public void bind(Prefs p) {
         prefs = p;
         rebuild();
-        migrateLegacyAsync();   // 冷启动：旧 U 盘路径迁回内部存储（**后台线程**）
-    }
-
-    /**
-     * 壁纸恢复放后台跑。
-     *
-     * 恢复要递归扫 U 盘找同名文件（深度 2），放主线程会在车机上卡启动；
-     * 因此在 wpExec 线程执行，并且**只有 prefs 真的变了才重载界面**。
-     */
-    private void migrateLegacyAsync() {
-        final Context app = getContext().getApplicationContext();
-        new Thread(new Runnable() {
-            public void run() {
-                final boolean changed = migrateLegacy(app);
-                if (!changed) return;
-                main.post(new Runnable() {
-                    public void run() {
-                        rebuild();
-                        if (listener != null) listener.onWallpaperChanged();
-                    }
-                });
-            }
-        }, "wp-rescue").start();
     }
 
     /* ================= 重建 ================= */
@@ -271,8 +272,9 @@ public class WallpaperPage extends Page {
             t.setBackground(Ui.glass(15f, mode == i ? 0xfff0f6ff : 0, 0));
             t.setOnClickListener(new OnClickListener() {
                 public void onClick(View v) {
+                    if (prefs.getWallpaperMode() == m) return;
                     prefs.setWallpaperMode(m);
-                    rebuild();
+                    refreshMode();
                     if (listener != null) listener.onModeChanged(m);
                 }
             });
@@ -283,12 +285,14 @@ public class WallpaperPage extends Page {
     public void rebuild() {
         if (prefs == null) return;
         refreshMode();
-        boolean empty = prefs.getWallpaperList().isEmpty() && prefs.getDynamicWallpaperList().isEmpty();
+        ArrayList<String> pictures = prefs.getWallpaperList();
+        ArrayList<String> videos = prefs.getDynamicWallpaperList();
+        boolean empty = pictures.isEmpty() && videos.isEmpty();
         libraryHint.setText(empty ? "从车机或 U 盘导入图片、视频或实况照片" : "轻点设为白天壁纸，长按设为夜间壁纸");
         fillPresets(dayThumbs, false);
         fillPresets(nightThumbs, true);
-        fillMine();
-        fillLibrary(dynamicGrid, prefs.getDynamicWallpaperList(), true);
+        fillLibrary(mineGrid, pictures, false);
+        fillLibrary(dynamicGrid, videos, true);
     }
 
     /** 槽位当前状态文字。 */
@@ -315,7 +319,7 @@ public class WallpaperPage extends Page {
     }
 
     /** Keep the preview round on API 16 without clipping a hardware layer. */
-    private static final class Preview extends ImageView {
+    private final class Preview extends Thumb {
         final android.graphics.RectF bounds = new android.graphics.RectF();
         final android.graphics.Paint paint = new android.graphics.Paint(
                 android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
@@ -328,7 +332,7 @@ public class WallpaperPage extends Page {
 
         @Override public void setImageBitmap(Bitmap value) {
             bitmap = value;
-            photo = new android.graphics.BitmapShader(value, android.graphics.Shader.TileMode.CLAMP,
+            photo = value == null ? null : new android.graphics.BitmapShader(value, android.graphics.Shader.TileMode.CLAMP,
                     android.graphics.Shader.TileMode.CLAMP);
             align();
             invalidate();
@@ -405,10 +409,6 @@ public class WallpaperPage extends Page {
 
     /* ---------- 我的图片 ---------- */
 
-    private void fillMine() {
-        fillLibrary(mineGrid, prefs.getWallpaperList(), false);
-    }
-
     private void fillLibrary(LinearLayout grid, ArrayList<String> list, boolean dynamic) {
         Context c = getContext();
         grid.removeAllViews();
@@ -441,7 +441,7 @@ public class WallpaperPage extends Page {
         box.addView(col, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        ImageView iv = new ImageView(c);
+        Thumb iv = new Thumb(c);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         loadThumb(iv, dynamic ? DynamicWallpaperStore.coverPath(path) : path);
         col.addView(iv, Ui.lp(LayoutParams.MATCH_PARENT, 165));
@@ -512,6 +512,11 @@ public class WallpaperPage extends Page {
 
     /** 删除确认浮层（内嵌 View，不用 PopupWindow / 系统 Dialog——车机 ROM 上会渲染成黑块）。 */
     private void confirmDelete(final String path, final boolean dynamic) {
+        // Import and delete share the video store lock. Never wait for a USB copy on the UI thread.
+        if (importing) {
+            if (listener != null) listener.toast("正在导入，请稍等");
+            return;
+        }
         dismissDeleteOverlay();
         Context c = getContext();
 
@@ -616,7 +621,9 @@ public class WallpaperPage extends Page {
             slotCleared = true;
         }
 
-        THUMB_CACHE.remove(path);
+        String thumbnail = dynamic ? DynamicWallpaperStore.coverPath(path) : path;
+        THUMB_CACHE.remove("thumb:" + thumbnail);
+        THUMB_CACHE.remove("preview:" + thumbnail);
         boolean fileGone = dynamic ? DynamicWallpaperStore.delete(getContext(), path) : WallpaperStore.delete(getContext(), path);
         rebuild();
 
@@ -631,12 +638,13 @@ public class WallpaperPage extends Page {
     }
 
     private void applyImage(String path, boolean night) {
-        String local = toLocal(path);
-        if (local == null) {
-            if (listener != null) listener.toast("设置失败：图片无法读取");
+        if (importing) return;
+        if (!WallpaperStore.isManaged(getContext(), path)) {
+            // Older preferences may refer to a removable drive. Copy on the import worker.
+            importBatch(Collections.singletonList(path), false, false, night ? 1 : 0);
             return;
         }
-        prefs.setWallpaperImage(night, local);
+        prefs.setWallpaperImage(night, path);
         rebuild();
         if (listener != null) {
             listener.onWallpaperChanged();
@@ -659,120 +667,136 @@ public class WallpaperPage extends Page {
 
     /* ================= 缩略图 ================= */
 
-    private void loadThumb(final ImageView iv, final String path) {
-        final boolean preview = iv instanceof Preview;
-        final String key = (preview ? "preview:" : "thumb:") + path;
-        Bitmap cached = THUMB_CACHE.get(key);
-        if (cached != null && !cached.isRecycled()) {
-            iv.setImageBitmap(cached);
-            return;
-        }
-        THUMB_POOL.execute(new Runnable() {
-            public void run() {
-                BuiltinWallpaper item = BuiltinWallpaper.find(path);
-                final Bitmap b = item == null ? decode(path, preview ? 480 : 256)
-                        : preview ? previewBitmap(item) : item.thumb(getContext());
-                if (b == null) return;
-                THUMB_CACHE.put(key, b);
-                main.post(new Runnable() {
-                    public void run() {
-                        iv.setImageBitmap(b);
-                    }
-                });
+    // Only bind the part of the library or picker inside the scroll viewport. A
+    // 240-item scan must not leave 240 decoded images referenced by hidden views.
+    private final List<Thumb> thumbnails = new ArrayList<Thumb>();
+    private final android.graphics.Rect visibleBounds = new android.graphics.Rect();
+    private boolean updatePending;
+    private final Runnable bindVisible = new Runnable() {
+        public void run() {
+            updatePending = false;
+            boolean visible = isShown() && getWindowVisibility() == VISIBLE;
+            for (int i = 0; i < thumbnails.size(); i++) {
+                Thumb cell = thumbnails.get(i);
+                if (visible && cell.isShown() && cell.getLocalVisibleRect(visibleBounds)) cell.request();
+                else cell.release();
             }
-        });
+        }
+    };
+    private final android.view.ViewTreeObserver.OnScrollChangedListener scroll =
+            new android.view.ViewTreeObserver.OnScrollChangedListener() {
+                public void onScrollChanged() {
+                    if (isShown()) scheduleThumbs(65);
+                }
+            };
+    private void scheduleThumbs(int delay) {
+        if (updatePending || getWindowToken() == null) return;
+        updatePending = true;
+        main.postDelayed(bindVisible, delay);
     }
-
-    private Bitmap previewBitmap(BuiltinWallpaper item) {
-        java.io.InputStream in = null;
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        getViewTreeObserver().addOnScrollChangedListener(scroll);
+        IntentFilter media = new IntentFilter(Intent.ACTION_MEDIA_MOUNTED);
+        media.addAction(Intent.ACTION_MEDIA_UNMOUNTED);
+        media.addDataScheme("file");
         try {
-            in = getContext().getAssets().open("cockpit/" + item.file);
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = 4;
-            return BitmapFactory.decodeStream(in, null, opts);
-        } catch (java.io.IOException e) {
-            return item.thumb(getContext());
-        } catch (OutOfMemoryError e) {
-            return null;
-        } finally {
-            if (in != null) try { in.close(); } catch (java.io.IOException ignored) {}
+            getContext().registerReceiver(mediaWatcher, media);
+        } catch (RuntimeException ignored) {
         }
     }
+    @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed, l, t, r, b);
+        scheduleThumbs(0);
+    }
+    @Override protected void onVisibilityChanged(View source, int visibility) {
+        super.onVisibilityChanged(source, visibility);
+        if (main != null) scheduleThumbs(0);
+    }
+    @Override protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (main != null) scheduleThumbs(0);
+    }
 
-    /** 按目标宽度算 inSampleSize（比固定倍数省内存）。 */
-    static Bitmap decode(String path, int maxW) {
-        if (path == null || path.length() == 0) return null;
+    private class Thumb extends ImageView {
+        String path, key;
+        private volatile int revision;
+        private boolean requested;
+        Thumb(Context context) { super(context); }
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            thumbnails.add(this);
+            scheduleThumbs(0);
+        }
+        @Override protected void onDetachedFromWindow() {
+            thumbnails.remove(this);
+            release();
+            super.onDetachedFromWindow();
+        }
+        void release() {
+            if (!requested) return;
+            requested = false;
+            revision++;
+            setImageBitmap(null);
+        }
+        void request() {
+            if (requested || path == null || path.length() == 0) return;
+            requested = true;
+            Bitmap cached = THUMB_CACHE.get(key);
+            if (cached != null && !cached.isRecycled()) {
+                setImageBitmap(cached);
+                return;
+            }
+            final String source = path, cacheKey = key;
+            final int token = ++revision;
+            final boolean preview = this instanceof Preview;
+            final Context app = getContext().getApplicationContext();
+            THUMB_POOL.execute(new Runnable() {
+                public void run() {
+                    if (token != revision) return;
+                    Bitmap found = THUMB_CACHE.get(cacheKey);
+                    if (found == null) {
+                        BuiltinWallpaper item = BuiltinWallpaper.find(source);
+                        found = item == null ? decode(source, preview ? 480 : 256) : item.thumb(app, preview);
+                    }
+                    final Bitmap image = found;
+                    if (image == null || token != revision) return;
+                    main.post(new Runnable() {
+                        public void run() {
+                            if (token != revision) return;
+                            THUMB_CACHE.put(cacheKey, image);
+                            setImageBitmap(image);
+                        }
+                    });
+                }
+            });
+        }
+    }
+    private void loadThumb(Thumb cell, String path) {
+        if (android.text.TextUtils.equals(cell.path, path)) return;
+        cell.release();
+        cell.path = path;
+        cell.key = (cell instanceof Preview ? "preview:" : "thumb:") + path;
+        if (cell.getWindowToken() != null) scheduleThumbs(0);
+    }
+
+    private static Bitmap decode(String path, int maxW) {
         try {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(path, o);
-            if (o.outWidth <= 0) return null;
-            int s = 1;
-            while (o.outWidth / (s * 2) >= maxW) s *= 2;
-            BitmapFactory.Options o2 = new BitmapFactory.Options();
-            o2.inSampleSize = s;
-            return BitmapFactory.decodeFile(path, o2);
-        } catch (Throwable t) {
+            o.inSampleSize = io.github.ybshayu.ns.data.WallpaperSize.thumbnail(o.outWidth, o.outHeight, maxW);
+            if (o.inSampleSize < 1) return null;
+            o.inJustDecodeBounds = false;
+            return BitmapFactory.decodeFile(path, o);
+        } catch (RuntimeException unreadable) {
+            return null;
+        } catch (OutOfMemoryError pressure) {
             return null;
         }
     }
 
-    /** 拷进应用私有目录；已在本地或失败返回相应结果。 */
-    private String toLocal(String src) {
-        if (src == null || src.length() == 0) return null;
-        if (WallpaperStore.isManaged(getContext(), src)) return src;
-        return WallpaperStore.importImage(getContext(), src, "pick");
-    }
-
-    /* ================= 旧路径迁移 ================= */
-
-    /** @return true 表示有路径被迁回（需要重载界面）。跑在后台线程。 */
-    private boolean migrateLegacy(Context ctx) {
-        try {
-            ArrayList<String> list = prefs.getWallpaperList();
-            boolean changed = false;
-            for (int i = 0; i < list.size(); i++) {
-                String p = list.get(i);
-                if (WallpaperStore.isManaged(ctx, p)) continue;
-                if (!WallpaperStore.isRemovable(p)) continue;
-                String np = WallpaperStore.rescue(ctx, p);
-                if (np != null && !np.equals(p)) {
-                    list.set(i, np);
-                    changed = true;
-                }
-            }
-            if (changed) prefs.setWallpaperList(list);
-
-            String day = prefs.getWallpaperImage(false);
-            String night = prefs.getWallpaperImage(true);
-            boolean slotChanged = false;
-            if (day != null && day.length() > 0 && !WallpaperStore.isManaged(ctx, day)
-                    && WallpaperStore.isRemovable(day)) {
-                String np = WallpaperStore.rescue(ctx, day);
-                if (np != null) {
-                    prefs.setWallpaperImage(false, np);
-                    slotChanged = true;
-                }
-            }
-            if (night != null && night.length() > 0 && !WallpaperStore.isManaged(ctx, night)
-                    && WallpaperStore.isRemovable(night)) {
-                String np = WallpaperStore.rescue(ctx, night);
-                if (np != null) {
-                    prefs.setWallpaperImage(true, np);
-                    slotChanged = true;
-                }
-            }
-            return changed || slotChanged;
-        } catch (Throwable ignored) {
-        }
-        return false;
-    }
-
-    /* ================= 文件选择器（逐层浏览，不自动递归扫描） ================= */
-
-    private void showPicker() {
-        showPicker(false);
-    }
+    private static final String[] LOCATIONS = {"/sdcard/Pictures", "/sdcard/DCIM", "/sdcard/Download", "/sdcard"};
 
     private void showPicker(boolean dynamic) {
         if (importing) {
@@ -780,16 +804,13 @@ public class WallpaperPage extends Page {
             return;
         }
         Context c = getContext();
-        if (picker != null) {
-            scanToken++;
-            removeView(picker);
-        }
+        closePicker();
         pickerDynamic = dynamic;
         coverPick = false;
         targetSlot = -1;
-        picked.clear();
         picker = Ui.frame(c);
         picker.setBackgroundColor(0xF2080B12);
+        picker.setClickable(true);
         picker.setPadding(28, 80, 28, 24);
 
         LinearLayout col = Ui.col(c);
@@ -805,7 +826,7 @@ public class WallpaperPage extends Page {
         up.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
                 File parent = pickerDir == null ? null : pickerDir.getParentFile();
-                if (parent != null && parent.canRead()) openDir(parent);
+                if (parent != null) browse(parent);
             }
         });
         head.addView(up);
@@ -820,8 +841,7 @@ public class WallpaperPage extends Page {
         close.setPadding(14, 8, 14, 8);
         close.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
-                scanToken++;
-                picker.setVisibility(GONE);
+                closePicker();
             }
         });
         head.addView(close);
@@ -835,29 +855,22 @@ public class WallpaperPage extends Page {
         scan.setPadding(14, 7, 14, 7);
         scan.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
-                startAutoScan();
+                browse(null);
             }
         });
         quick.addView(scan, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 0, 0, 0, 10, 0));
-        String[][] shortcuts = {
-                {"相册", "/sdcard/Pictures"},
-                {"相机", "/sdcard/DCIM"},
-                {"下载", "/sdcard/Download"},
-                {"存储根目录", "/sdcard"},
-                {"U 盘", udiskRoot()},
-        };
-        for (String[] s : shortcuts) {
-            if (s[1] == null || !new File(s[1]).isDirectory()) continue;
-            final String dir = s[1];
-            TextView t = Ui.text(c, s[0], 17, Palette.TX, false);
-            t.setBackground(Ui.glass(999f, 0x14FFFFFF, 0x1AFFFFFF));
-            t.setPadding(14, 7, 14, 7);
-            t.setOnClickListener(new OnClickListener() {
-                public void onClick(View v) {
-                    openDir(new File(dir));
-                }
+        String[] labels = {"相册", "相机", "下载", "存储根目录", "U 盘"};
+        shortcuts = new View[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            final TextView shortcut = Ui.text(c, labels[i], 17, Palette.TX, false);
+            shortcuts[i] = shortcut;
+            shortcut.setVisibility(GONE);
+            shortcut.setBackground(Ui.glass(999f, 0x14FFFFFF, 0x1AFFFFFF));
+            shortcut.setPadding(14, 7, 14, 7);
+            shortcut.setOnClickListener(new OnClickListener() {
+                public void onClick(View v) { browse((File) v.getTag()); }
             });
-            quick.addView(t, Ui.lpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 0, 0, 0, 10, 0));
+            quick.addView(shortcut, Ui.lpm(-2, -2, 0, 0, 0, 10, 0));
         }
         col.addView(quick, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 12, 0, 0));
         TextView typeHint = Ui.text(c, dynamic
@@ -865,15 +878,19 @@ public class WallpaperPage extends Page {
                 : "照片会保存到车机，拔出 U 盘后仍可使用", 17, Palette.TX, true);
         col.addView(typeHint, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 10, 0, 0));
 
-        /* 文件列表 */
-        ScrollView sv = new ScrollView(c);
-        sv.setVerticalScrollBarEnabled(false);
-        pickerList = Ui.col(c);
-        /* v2.7.2（P1-10）：底部留白，否则最后一排缩略图被底部操作条压住。 */
-        pickerList.setPadding(0, 0, 0, 26);
-        sv.addView(pickerList, new LinearLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        col.addView(sv, Ui.lpm(LayoutParams.MATCH_PARENT, 0, 1f, 0, 0, 0, 0));
+        FrameLayout results = Ui.frame(c);
+        pickerList = new ListView(c);
+        pickerList.setCacheColorHint(0);
+        pickerList.setVerticalScrollBarEnabled(false);
+        pickerList.setDivider(new android.graphics.drawable.ColorDrawable(0));
+        pickerList.setDividerHeight(8);
+        pickerHint = Ui.text(c, "", 18, Palette.TX2, false);
+        pickerHint.setLineSpacing(0, 1.5f);
+        pickerHint.setPadding(0, 18, 0, 0);
+        results.addView(pickerList, new FrameLayout.LayoutParams(-1, -1));
+        results.addView(pickerHint, new FrameLayout.LayoutParams(-1, -2));
+        pickerList.setEmptyView(pickerHint);
+        col.addView(results, Ui.lp(-1, 0, 1f));
 
         /* 底部：计数 + 导入 */
         LinearLayout foot = Ui.row(c);
@@ -895,14 +912,11 @@ public class WallpaperPage extends Page {
         addView(picker, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        File start = new File("/sdcard/Pictures");
-        if (!start.isDirectory()) start = new File("/sdcard");
-        /* v1.9.24：打开选择器先自动扫描，图片直接铺出来；仍可用上面的目录手动浏览 */
-        startAutoScan();
+        browse(null);
     }
 
     /** U 盘根目录（本机实测的几个常见挂载点）。 */
-    static String udiskRoot() {
+    private static String udiskRoot() {
         String[] cands = {"/storage/udisk", "/mnt/usb", "/storage/usb0",
                 "/mnt/usb_storage", "/storage/usbhost"};
         for (String p : cands) {
@@ -911,132 +925,228 @@ public class WallpaperPage extends Page {
         return null;
     }
 
-    private void openDir(File dir) {
-        if (dir == null || !dir.isDirectory()) return;
-        scanToken++;   // 切到手动目录：作废还在跑的扫描结果
+    /** Null means auto-scan. A close or directory change invalidates both queued and in-flight posts. */
+    private void browse(final File dir) {
+        if (picker == null || importing) return;
+        cancelBrowse();
+        final int token = scanToken;
+        final boolean dynamic = pickerDynamic;
+        final boolean auto = dir == null;
+        final boolean checkRoots = auto || shortcuts[0].getTag() == null;
         pickerDir = dir;
-        pickerPath.setText(dir.getAbsolutePath());
-        pickerList.removeAllViews();
-        Context c = getContext();
+        pickerPath.setText(auto ? "自动扫描 · U 盘和车机" : dir.getAbsolutePath());
+        pickerHint.setText(auto ? "正在扫描壁纸…" : "正在读取目录…");
+        pickerList.setAdapter(null);
+        browsing = browser.submit(new Runnable() {
+            public void run() {
+                List<ScanItem> items = null;
+                try {
+                    String usb = checkRoots ? udiskRoot() : null;
+                    if (checkRoots) loadShortcuts(token, usb);
+                    items = auto ? scanWallpapers(dynamic, token, usb) : listDirectory(dir, dynamic, token);
+                } catch (RuntimeException unavailable) {
+                    // A removable volume may vanish at any point in the scan.
+                }
+                if (scanToken != token) return;
+                final List<ScanItem> results = items;
+                main.post(new Runnable() {
+                    public void run() {
+                        if (scanToken != token || picker == null) return;
+                        browsing = null;
+                        if (results == null) {
+                            pickerHint.setText("无法读取该目录，请检查存储设备和读取权限");
+                        } else if (results.isEmpty()) {
+                            pickerHint.setText(dynamic ? "没有找到 MP4 或实况 JPG，请换个目录。"
+                                    : auto ? "未找到 1280 × 720 及以上的横屏图片，可手动浏览目录。"
+                                    : "没有找到图片，请换个目录。");
+                        } else {
+                            if (auto) pickerPath.setText((dynamic ? "动态素材" : "静态图片")
+                                    + " · " + results.size() + " 张");
+                            pickerList.setAdapter(new PickerAdapter(results, auto));
+                        }
+                    }
+                });
+            }
+        });
+    }
 
-        File[] fs = dir.listFiles();
-        if (fs == null) {
-            pickerList.addView(Ui.text(c, "无法读取该目录", 18, Palette.TX, false),
-                    Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 20, 0, 0));
-            return;
+    private void loadShortcuts(final int token, String usb) {
+        final File[] paths = new File[LOCATIONS.length + 1];
+        final boolean[] available = new boolean[paths.length];
+        for (int i = 0; i < paths.length && token == scanToken; i++) {
+            String path = i < LOCATIONS.length ? LOCATIONS[i] : usb;
+            if (path == null) continue;
+            paths[i] = new File(path);
+            available[i] = paths[i].isDirectory();
         }
-
-        List<File> dirs = new ArrayList<File>();
-        List<File> imgs = new ArrayList<File>();
-        int shown = 0;
-        for (File f : fs) {
-            String n = f.getName();
-            if (n.startsWith(".")) continue;
-            if (f.isDirectory()) {
-                dirs.add(f);
-            } else if (pickerDynamic ? isDynamicCandidate(n) : isImage(n)) {
-                if (shown < 300) {   // 单目录最多列 300 张
-                    imgs.add(f);
-                    shown++;
+        main.post(new Runnable() {
+            public void run() {
+                if (token != scanToken || shortcuts == null) return;
+                for (int i = 0; i < paths.length; i++) {
+                    shortcuts[i].setTag(paths[i]);
+                    shortcuts[i].setVisibility(available[i] ? VISIBLE : GONE);
                 }
             }
-        }
-        Comparator<File> byName = new Comparator<File>() {
-            public int compare(File a, File b) {
-                return a.getName().compareToIgnoreCase(b.getName());
+        });
+    }
+
+    private List<ScanItem> listDirectory(File dir, boolean dynamic, int token) {
+        String[] names = dir.list();
+        if (names == null) return null;
+        List<ScanItem> items = new ArrayList<ScanItem>();
+        for (String name : names) {
+            if (token != scanToken) return null;
+            if (name.startsWith(".")) continue;
+            File file = new File(dir, name);
+            boolean folder = file.isDirectory();
+            if (folder || (dynamic ? isDynamicCandidate(name) : isImage(name))) {
+                items.add(new ScanItem(file, folder));
             }
-        };
-        Collections.sort(dirs, byName);
-        Collections.sort(imgs, byName);
-
-        if (dirs.isEmpty() && imgs.isEmpty()) {
-            pickerList.addView(Ui.text(c, pickerDynamic ? "此目录没有 MP4 或 JPG，可用「返回上级」换目录"
-                    : "此目录没有图片，可用「返回上级」换目录",
-                    18, Palette.TX, false),
-                    Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 0, 0, 20, 0, 0));
-            return;
         }
+        if (token != scanToken) return null;
+        Collections.sort(items, new Comparator<ScanItem>() {
+            public int compare(ScanItem a, ScanItem b) {
+                if (a.directory != b.directory) return a.directory ? -1 : 1;
+                return a.file.getName().compareToIgnoreCase(b.file.getName());
+            }
+        });
+        return items;
+    }
 
-        for (final File d : dirs) {
-            LinearLayout row = Ui.row(c);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(Ui.glass(12f, 0x0FFFFFFF, 0x14FFFFFF));
-            row.setPadding(16, 12, 16, 12);
-            row.addView(Ui.icon(c, IconPaths.FOLDER, 18, Palette.TX), Ui.lpm(18, 18, 0, 0, 0, 10, 0));
-            row.addView(Ui.text(c, d.getName(), 19, Palette.TX, false));
-            row.setOnClickListener(new OnClickListener() {
-                public void onClick(View v) {
-                    openDir(d);
+    /** Recycle the visible rows for both the four-column scan and the single-column browser. */
+    private final class PickerAdapter extends BaseAdapter {
+        private final List<ScanItem> items;
+        private final int columns;
+
+        PickerAdapter(List<ScanItem> items, boolean grid) {
+            this.items = items;
+            columns = grid ? 4 : 1;
+        }
+        public int getCount() { return (items.size() + columns - 1) / columns; }
+        public ScanItem getItem(int position) { return items.get(position * columns); }
+        public long getItemId(int position) { return position; }
+        public int getViewTypeCount() { return 2; }
+        public int getItemViewType(int position) { return getItem(position).directory ? 1 : 0; }
+        public View getView(int position, View reused, ViewGroup parent) {
+            Context c = parent.getContext();
+            ScanItem first = getItem(position);
+            if (first.directory) {
+                Folder row = reused == null ? new Folder(c) : (Folder) reused;
+                row.setTag(first.file);
+                row.name.setText(first.file.getName());
+                return row;
+            }
+            LinearLayout row = (LinearLayout) reused;
+            if (row == null) {
+                row = Ui.row(c);
+                for (int i = 0; i < columns; i++) {
+                    row.addView(new PickerCell(c, columns > 1), Ui.lpm(0, -2, 1f, i == 0 ? 0 : 10, 0, 0, 0));
                 }
-            });
-            pickerList.addView(row, Ui.lpm(LayoutParams.MATCH_PARENT,
-                    LayoutParams.WRAP_CONTENT, 0, 0, 0, 6, 0));
-        }
-        for (final File f : imgs) {
-            pickerList.addView(imgRow(c, f), Ui.lpm(LayoutParams.MATCH_PARENT,
-                    LayoutParams.WRAP_CONTENT, 0, 0, 0, 6, 0));
+            }
+            for (int i = 0; i < columns; i++) {
+                int index = position * columns + i;
+                ((PickerCell) row.getChildAt(i)).bind(index < items.size() ? items.get(index) : null);
+            }
+            return row;
         }
     }
 
-    private View imgRow(Context c, final File f) {
-        final String path = f.getAbsolutePath();
-        final LinearLayout row = Ui.row(c);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(12, 8, 12, 8);
-        row.setBackground(Ui.glass(12f, 0x0FFFFFFF, 0x14FFFFFF));
+    private final class Folder extends LinearLayout implements View.OnClickListener {
+        final TextView name;
+        Folder(Context c) {
+            super(c);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setBackground(Ui.glass(12f, 0x0FFFFFFF, 0x14FFFFFF));
+            setPadding(16, 12, 16, 12);
+            addView(Ui.icon(c, IconPaths.FOLDER, 18, Palette.TX), Ui.lpm(18, 18, 0, 0, 0, 10, 0));
+            name = Ui.text(c, "", 19, Palette.TX, false);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            addView(name, Ui.lp(0, -2, 1f));
+            setOnClickListener(this);
+        }
+        public void onClick(View v) { browse((File) v.getTag()); }
+    }
 
-        ImageView iv = new ImageView(c);
-        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        iv.setBackgroundColor(0x22000000);
-        if (!pickerDynamic || isImage(f.getName())) loadThumb(iv, path);
-        row.addView(iv, Ui.lp(96, 54));
+    private final class PickerCell extends LinearLayout implements View.OnClickListener {
+        final boolean grid;
+        final Thumb image;
+        final TextView name, mark;
+        String path, details, location;
+        private boolean highlighted;
 
-        TextView name = Ui.text(c, f.getName(), 18, Palette.TX, false);
-        name.setSingleLine(true);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        row.addView(name, Ui.lpm(0, LayoutParams.WRAP_CONTENT, 1f, 14, 0, 0, 0));
-
-        final TextView mark = Ui.text(c, "点选", 18, Palette.TX, false);
-        mark.setAlpha(0.6f);
-        row.addView(mark);
-
-        row.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) {
-                if (picked.contains(path)) {
-                    picked.remove(path);
-                    row.setBackground(Ui.glass(12f, 0x0FFFFFFF, 0x14FFFFFF));
-                    mark.setText("点选");
-                    mark.setAlpha(0.6f);
-                } else {
-                    picked.add(path);
-                    row.setBackground(Ui.glass(12f, 0x552E6BF0, Palette.ACC));
-                    mark.setText("已选");
-                    mark.setAlpha(1f);
-                }
-                pickedCount.setText("已选 " + picked.size() + " 张");
+        PickerCell(Context c, boolean grid) {
+            super(c);
+            this.grid = grid;
+            setOrientation(grid ? VERTICAL : HORIZONTAL);
+            if (!grid) setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(8, 8, 8, 8);
+            image = new Thumb(c);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setBackgroundColor(0x22000000);
+            addView(image, grid ? Ui.lp(-1, 150) : Ui.lp(96, 54));
+            name = Ui.text(c, "", grid ? 16 : 18, Palette.TX, false);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            addView(name, grid ? Ui.lpm(-1, -2, 0, 0, 6, 0, 0) : Ui.lpm(0, -2, 1f, 14, 0, 0, 0));
+            mark = Ui.text(c, "", grid ? 14 : 18, Palette.TX, false);
+            addView(mark);
+            setOnClickListener(this);
+        }
+        void bind(ScanItem item) {
+            setVisibility(item == null ? INVISIBLE : VISIBLE);
+            if (item == null) {
+                path = null;
+                loadThumb(image, null);
+                return;
             }
-        });
-        return row;
+            path = item.file.getAbsolutePath();
+            name.setText(item.file.getName());
+            loadThumb(image, pickerDynamic && !isImage(item.file.getName()) ? null : path);
+            if (grid) {
+                details = pickerDynamic ? "动态素材" : item.w + "×" + item.h;
+                location = item.usb ? "U 盘" : "车机";
+            }
+            paintSelection();
+        }
+        private void paintSelection() {
+            boolean selected = picked.contains(path);
+            if (getBackground() == null || highlighted != selected) {
+                highlighted = selected;
+                setBackground(Ui.glass(grid ? 14f : 12f, selected ? 0x552E6BF0 : 0x0FFFFFFF,
+                        selected ? Palette.ACC : 0x14FFFFFF));
+            }
+            mark.setText(grid ? (selected ? "已选 · " + details : details + " · " + location)
+                    : selected ? "已选" : "点选");
+            mark.setAlpha(selected ? 1f : 0.6f);
+        }
+        public void onClick(View v) {
+            if (path == null || importing || pickedCount == null) return;
+            if (!picked.remove(path)) picked.add(path);
+            paintSelection();
+            pickedCount.setText("已选 " + picked.size() + " 张");
+        }
     }
 
     private void confirmPick() {
         if (importing) return;
         if (picked.isEmpty()) {
-            if (listener != null) listener.toast("还没选图片");
+            if (listener != null) listener.toast("请先选择素材");
             return;
         }
-        final Context app = getContext().getApplicationContext();
-        final List<String> batch = new ArrayList<String>(picked);
-        final boolean dynamic = pickerDynamic;
-        final boolean forCover = coverPick;
-        final int slot = targetSlot;
-        if ((forCover || slot >= 0) && picked.size() > 1) {
+        if ((coverPick || targetSlot >= 0) && picked.size() > 1) {
             if (listener != null) listener.toast("请选择一张图片");
             return;
         }
+        importBatch(new ArrayList<String>(picked), pickerDynamic, coverPick, targetSlot);
+    }
+
+    private void importBatch(final List<String> batch, final boolean dynamic, final boolean forCover, final int slot) {
+        cancelBrowse();
+        final int token = scanToken;
+        final Context app = getContext().getApplicationContext();
         importing = true;
-        picked.clear();
-        pickedCount.setText("已选 0 张");
+        if (pickedCount != null) pickedCount.setText("正在导入…");
         if (listener != null) listener.toast("正在导入 " + batch.size() + " 张…");
 
         new Thread(new Runnable() {
@@ -1045,6 +1155,7 @@ public class WallpaperPage extends Page {
                 final ArrayList<String> errors = new ArrayList<String>();
                 int failed = 0;
                 for (String src : batch) {
+                    if (token != scanToken) break;
                     String local = null;
                     try {
                         local = dynamic ? DynamicWallpaperStore.importVideo(app, src)
@@ -1071,12 +1182,19 @@ public class WallpaperPage extends Page {
                                 fAdded++;
                             }
                         }
-                        if (dynamic) prefs.setDynamicWallpaperList(list);
-                        else prefs.setWallpaperList(list);
-                        if (picker != null) picker.setVisibility(GONE);
-                        scanToken++;
-                        rebuild();
-                        if (forCover && !imported.isEmpty() && listener != null) {
+                        if (fAdded > 0) {
+                            if (dynamic) prefs.setDynamicWallpaperList(list);
+                            else prefs.setWallpaperList(list);
+                        }
+                        // Preserve completed imports, but never change a slot or open UI after leaving.
+                        if (listener == null) return;
+                        if (token != scanToken) {
+                            if (fAdded > 0) rebuild();
+                            return;
+                        }
+                        closePicker();
+                        if (forCover && !imported.isEmpty()) {
+                            rebuild();
                             listener.onCoverPicked(imported.get(0));
                             return;
                         }
@@ -1085,9 +1203,11 @@ public class WallpaperPage extends Page {
                             libraryScroll.smoothScrollTo(0, 0);
                             return;
                         }
+                        if (fAdded > 0) rebuild();
                         if (!imported.isEmpty()) {
                             libraryScroll.post(new Runnable() {
                                 public void run() {
+                                    if (picker != null || !isShown()) return;
                                     View grid = dynamic ? dynamicGrid : mineGrid;
                                     android.graphics.Rect rect = new android.graphics.Rect();
                                     grid.getDrawingRect(rect);
@@ -1096,7 +1216,6 @@ public class WallpaperPage extends Page {
                                 }
                             });
                         }
-                        if (listener == null) return;
                         if (!errors.isEmpty()) {
                             showImportErrors(fAdded, errors);
                             return;
@@ -1116,179 +1235,51 @@ public class WallpaperPage extends Page {
         }, "wp-import").start();
     }
 
-    /* ==================== v1.9.24 自动扫描 U 盘 / 车机 ==================== */
-
-    /** 打开选择器时默认执行：后台扫描，找到的合格壁纸直接铺成网格。 */
-    private void startAutoScan() {
-        final int token = ++scanToken;
-        final boolean dynamic = pickerDynamic;
-        pickerDir = null;
-        if (pickerPath != null) pickerPath.setText("自动扫描：U 盘 + 车机");
-        if (pickerList == null) return;
-        pickerList.removeAllViews();
-        Context c = getContext();
-        TextView loading = Ui.text(c, "正在扫描 U 盘和车机上的壁纸…", 18, Palette.TX, false);
-        loading.setAlpha(0.7f);
-        pickerList.addView(loading, Ui.lpm(LayoutParams.MATCH_PARENT,
-                LayoutParams.WRAP_CONTENT, 0, 0, 18, 0, 0));
-
-        new Thread(new Runnable() {
-            public void run() {
-                final List<ScanItem> found = scanWallpapers(dynamic, token);
-                main.post(new Runnable() {
-                    public void run() {
-                        if (token != scanToken || picker == null) return;
-                        showScanResults(found);
-                    }
-                });
-            }
-        }, "wp-scan").start();
-    }
-
-    private void showScanResults(List<ScanItem> found) {
-        if (pickerList == null) return;
-        pickerList.removeAllViews();
-        Context c = getContext();
-        if (found.isEmpty()) {
-            pickerPath.setText(pickerDynamic ? "动态素材：未找到可读取的视频或实况照片"
-                    : "自动扫描：没有找到符合要求的图片");
-            TextView t = Ui.text(c,
-                    (pickerDynamic ? "没有找到 MP4 或可识别的实况 JPG。\n可点上面的目录手动浏览；GIF、WebP 等请先转为 H.264 MP4。\n"
-                    : "没有找到符合要求的图片。\n要求：横屏、分辨率 ≥ 1280×720；支持 jpg / png / bmp / webp。\n")
-                            + "也可以点上面的「相册 / 下载 / U 盘」手动浏览。",
-                    18, Palette.TX, false);
-            t.setAlpha(0.7f);
-            t.setLineSpacing(0, 1.6f);
-            pickerList.addView(t, Ui.lpm(LayoutParams.MATCH_PARENT,
-                    LayoutParams.WRAP_CONTENT, 0, 0, 18, 0, 0));
-            return;
-        }
-        pickerPath.setText((pickerDynamic ? "动态素材：" : "静态图片：") + found.size() + " 张 · 点选后加入");
-
-        int perRow = 4;
-        for (int i = 0; i < found.size(); i += perRow) {
-            LinearLayout row = Ui.row(c);
-            for (int j = 0; j < perRow; j++) {
-                int k = i + j;
-                if (k < found.size()) {
-                    row.addView(scanCell(c, found.get(k)),
-                            Ui.lpm(0, LayoutParams.WRAP_CONTENT, 1f, j == 0 ? 0 : 10, 0, 0, 10));
-                } else {
-                    row.addView(Ui.spacer(c),
-                            Ui.lpm(0, 1, 1f, j == 0 ? 0 : 10, 0, 0, 10));
-                }
-            }
-            pickerList.addView(row, Ui.lp(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        }
-    }
-
-    /** 扫描结果的一格：缩略图 + 文件名 + 分辨率/来源，点一下选中。 */
-    private View scanCell(Context c, final ScanItem item) {
-        final String path = item.file.getAbsolutePath();
-        final LinearLayout cell = Ui.col(c);
-        cell.setPadding(8, 8, 8, 8);
-
-        ImageView iv = new ImageView(c);
-        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        iv.setBackgroundColor(0x22000000);
-        if (!pickerDynamic || isImage(item.file.getName())) loadThumb(iv, path);
-        cell.addView(iv, Ui.lp(LayoutParams.MATCH_PARENT, 150));
-
-        TextView name = Ui.text(c, item.file.getName(), 16, Palette.TX, false);
-        name.setSingleLine(true);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        cell.addView(name, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
-                0, 0, 6, 0, 0));
-
-        final TextView meta = Ui.text(c, "", 14, Palette.TX, false);
-        cell.addView(meta);
-
-        final boolean[] sel = {picked.contains(path)};
-        final Runnable paint = new Runnable() {
-            public void run() {
-                cell.setBackground(Ui.glass(14f,
-                        sel[0] ? 0x552E6BF0 : 0x0FFFFFFF,
-                        sel[0] ? Palette.ACC : 0x14FFFFFF));
-                meta.setText(sel[0]
-                        ? "已选 · " + (pickerDynamic ? "动态素材" : item.w + "×" + item.h)
-                        : (pickerDynamic ? "动态素材" : item.w + "×" + item.h) + " · " + (item.usb ? "U 盘" : "车机"));
-                meta.setAlpha(sel[0] ? 1f : 0.55f);
-            }
-        };
-        paint.run();
-
-        cell.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) {
-                if (picked.contains(path)) picked.remove(path);
-                else picked.add(path);
-                sel[0] = picked.contains(path);
-                paint.run();
-                if (pickedCount != null) pickedCount.setText("已选 " + picked.size() + " 张");
-            }
-        });
-        return cell;
-    }
-
     /** 扫描 U 盘 + 车机常见目录，返回符合壁纸要求的图片（去重、限量）。 */
-    private List<ScanItem> scanWallpapers(boolean dynamic, int token) {
-        LinkedHashMap<String, ScanItem> out = new LinkedHashMap<String, ScanItem>();
+    private List<ScanItem> scanWallpapers(boolean dynamic, int token, String usb) {
+        List<ScanItem> out = new ArrayList<ScanItem>();
         Set<String> seen = new HashSet<String>();
-        String usb = udiskRoot();
 
-        ArrayList<String> roots = new ArrayList<String>();
-        ArrayList<Integer> depths = new ArrayList<Integer>();
-        if (usb != null) {
-            roots.add(usb);
-            depths.add(4);
-        }
-        String[] carDirs = {"/sdcard/Pictures", "/sdcard/DCIM", "/sdcard/Download",
-                "/sdcard/Images", "/sdcard/壁纸", "/sdcard/wallpaper"};
-        for (String p : carDirs) {
-            if (new File(p).isDirectory() && !roots.contains(p)) {
-                roots.add(p);
-                depths.add(4);
-            }
-        }
-        if (new File("/sdcard").isDirectory() && !roots.contains("/sdcard")) {
-            roots.add("/sdcard");
-            depths.add(2);   // 根目录只浅扫两层，避免把整个存储翻一遍
-        }
-
+        String managed = WallpaperStore.dirPath(getContext()) + File.separator;
+        String[] roots = {usb, "/sdcard/Pictures", "/sdcard/DCIM", "/sdcard/Download", "/sdcard/Images",
+                "/sdcard/壁纸", "/sdcard/wallpaper", "/sdcard"};
         int visited = 0;
-        for (int i = 0; i < roots.size() && out.size() < SCAN_MAX_RESULTS; i++) {
-            if (token != scanToken) break;
-            visited = walk(new File(roots.get(i)), 0, depths.get(i), out, seen, usb, visited, dynamic, token);
-            if (visited >= SCAN_MAX_VISITED) break;
+        for (String root : roots) {
+            if (root == null) continue;
+            if (token != scanToken || out.size() >= SCAN_MAX_RESULTS || visited >= SCAN_MAX_VISITED) break;
+            visited = walk(new File(root), 0, "/sdcard".equals(root) ? 2 : 4, out, seen,
+                    root.equals(usb), managed, visited, dynamic, token);
         }
-        return new ArrayList<ScanItem>(out.values());
+        return out;
     }
 
     private int walk(File dir, int depth, int maxDepth,
-                     LinkedHashMap<String, ScanItem> out, Set<String> seen,
-                     String usb, int visitedCount, boolean dynamic, int token) {
-        if (dir == null || !dir.isDirectory() || depth > maxDepth
+                     List<ScanItem> out, Set<String> seen,
+                     boolean usb, String managed, int visitedCount, boolean dynamic, int token) {
+        if (token != scanToken || depth > maxDepth || dir == null
                 || visitedCount >= SCAN_MAX_VISITED || out.size() >= SCAN_MAX_RESULTS) {
             return visitedCount;
         }
-        File[] fs;
+        String[] names;
         try {
-            fs = dir.listFiles();
-        } catch (Throwable t) {
+            if (!seen.add(dir.getCanonicalPath())) return visitedCount;
+            names = dir.list();
+        } catch (Exception unavailable) {
             return visitedCount;
         }
-        if (fs == null) return visitedCount;
+        if (names == null) return visitedCount;
 
-        for (File f : fs) {
+        for (String n : names) {
             if (token != scanToken || visitedCount >= SCAN_MAX_VISITED || out.size() >= SCAN_MAX_RESULTS) break;
-            String n = f.getName();
             if (n.startsWith(".")) continue;
+            File f = new File(dir, n);
             if (f.isDirectory()) {
                 if (n.equalsIgnoreCase("Android") || n.equalsIgnoreCase("LOST.DIR")
                         || n.equalsIgnoreCase("System Volume Information")
                         || n.equalsIgnoreCase("nisalog")) {
                     continue;
                 }
-                visitedCount = walk(f, depth + 1, maxDepth, out, seen, usb, visitedCount, dynamic, token);
+                visitedCount = walk(f, depth + 1, maxDepth, out, seen, usb, managed, visitedCount + 1, dynamic, token);
                 continue;
             }
             visitedCount++;
@@ -1301,13 +1292,13 @@ public class WallpaperPage extends Page {
                 path = f.getAbsolutePath();
             }
             if (!seen.add(path)) continue;
-            if (WallpaperStore.isManaged(getContext(), path)) continue;
+            if (path.startsWith(managed)) continue;
             long len = f.length();
             if (len <= 0 || len > (dynamic ? WallpaperMedia.MAX_BYTES : SCAN_MAX_BYTES)) continue;
             if (dynamic) {
                 try {
                     WallpaperMedia.sourceRange(f);
-                    out.put(path, new ScanItem(f, 0, 0, usb != null && path.startsWith(usb)));
+                    out.add(new ScanItem(f, 0, 0, usb));
                 } catch (Exception ignored) {
                 }
                 continue;
@@ -1322,14 +1313,13 @@ public class WallpaperPage extends Page {
             }
             int w = o.outWidth, h = o.outHeight;
             if (w < SCAN_MIN_W || h < SCAN_MIN_H || w < h) continue;
-            boolean isUsb = usb != null && path.startsWith(usb);
-            out.put(path, new ScanItem(f, w, h, isUsb));
+            out.add(new ScanItem(f, w, h, usb));
         }
         return visitedCount;
     }
 
     private static boolean isImage(String name) {
-        String n = name.toLowerCase();
+        String n = name.toLowerCase(java.util.Locale.US);
         return n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png")
                 || n.endsWith(".bmp") || n.endsWith(".webp");
     }

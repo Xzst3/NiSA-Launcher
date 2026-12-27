@@ -18,7 +18,10 @@ public final class CockpitLayout {
     }
     public final Box car=new Box(), audio=new Box(), weather=new Box(), dock=new Box();
     public int status;
-    public void fit(int page, int w, int h) {
+    boolean coverModes;
+    public void fit(int page, int w, int h) {fit(page,w,h,false);}
+    void fit(int page, int w, int h, boolean showModes) {
+        coverModes=page==2&&showModes;
         status=page==2 ? 0 : STATUS_HEIGHT;
         car.set(0,0,0,0); weather.set(0,0,0,0); audio.set(0,0,0,0);
         if (page==0) {
@@ -37,7 +40,8 @@ public final class CockpitLayout {
             audio.set(weather.x,status+12+upper,side,height-12-upper);
         } else {
             dock.set(17,h-94-12,w-34,94);
-            audio.set(34,dock.y,Math.min(540,Math.round(w*.316f)),dock.h);
+            // Borrow space from all shortcuts equally. Keep title width and every app slot.
+            audio.set(34,dock.y,Math.min(540,Math.round(w*.316f))+(coverModes?114:0),dock.h);
         }
     }
 }

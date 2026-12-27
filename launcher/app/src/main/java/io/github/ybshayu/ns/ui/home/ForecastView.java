@@ -132,7 +132,9 @@ final class ForecastView extends FrameLayout {
                 calendar(c,a,h,full);
                 c.restore();return;
             }
-            art.type(c,w.loading?"正在刷新…":w.city,27,40,23,art.ink,false,a-48);
+            String age=w.ageLabel();
+            art.type(c,w.loading?"正在刷新…":w.city,27,40,23,art.ink,false,a-48-(age.isEmpty()?0:112));
+            if(!w.loading&&!age.isEmpty())art.type(c,age,a-74,40,17,art.sub,true,106);
             String temp=w.temp+"°";
             float size=full?96:78;
             art.text.setTypeface(art.bold);art.text.setTextSize(size);

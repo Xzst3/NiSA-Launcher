@@ -11,7 +11,6 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 import io.github.ybshayu.ns.data.*;
-import io.github.ybshayu.ns.ui.IconPaths;
 
 /** Three responsive compositions. Only one copy of each panel is alive. */
 public final class HomeScreen extends FrameLayout {
@@ -53,6 +52,7 @@ public final class HomeScreen extends FrameLayout {
     private final DriveView drive;
     private final NowPlaying music;
     private final ListeningView player;
+    private final ModeNotice modeNotice;
     private final CoverPress press=new CoverPress();
     private final int slop;
     private boolean listening;
@@ -100,6 +100,7 @@ public final class HomeScreen extends FrameLayout {
         sheet=new ControlSheet(c,this,prefs,store);
         indicators=new StatusBar.Indicators(c);addView(indicators);
         indicators.setOnClickListener(new OnClickListener(){public void onClick(View v){controls();}});
+        modeNotice=new ModeNotice(c);addView(modeNotice);
         menu.bringToFront();
         OnLongClickListener menu=new OnLongClickListener(){
             public boolean onLongClick(View v){if(page!=2&&isShown())options();return true;}
@@ -133,17 +134,19 @@ public final class HomeScreen extends FrameLayout {
         });
     }
     public void wallpaper(Bitmap picture,View underlay){
-        custom=picture;wallpaper=underlay;revision++;sync();
+        if(custom==picture&&wallpaper==underlay)return;
+        custom=picture;wallpaper=underlay;revision++;
+        if(page>=0&&page!=2)glass.set(page,art.light,"",custom,wallpaper,revision);
     }
     public void refreshApps(){strip.onAppsChanged();}
     public void openMusic(){strip.openMusic();}
     void choosePlayer(){if(!hasMenu())strip.choosePlayer();}
     public boolean hasMenu(){return sheet.open()||menu.getVisibility()==VISIBLE;}
     public boolean dismissMenu(){return sheet.close()||menu.close();}
-    public void attachControls(FrameLayout stage, ViewGroup apps){
+    public void attachControls(FrameLayout stage){
         stage.addView(sheet,new FrameLayout.LayoutParams(-1,-1));
-        glass.attachDrawer(apps);
     }
+    public void attachDrawer(ViewGroup apps){glass.attachDrawer(apps);}
     boolean light(){return art.light;}
     GlassSurface controlGlass(){return glass.controls;}
     public android.graphics.drawable.Drawable windowGlass(){return new GlassSurface(glass);}
@@ -270,9 +273,14 @@ public final class HomeScreen extends FrameLayout {
     private int coverTarget(float x,float y){
         if(!listening)return ListeningLayout.NONE;
         int key=player.box.target(x,y);
-        if(key==ListeningLayout.SEEK&&hub.now.source==1)return ListeningLayout.NONE;
         if(key==ListeningLayout.WAVE&&!spectrum.hasWave())return ListeningLayout.NONE;
         return key;
+    }
+    void cycleMode(boolean shuffle){
+        PlaybackModes state=hub.playbackModes();
+        if(state==null||hasMenu())return;
+        modeNotice.watch(state,shuffle);
+        if(!hub.cyclePlaybackMode(shuffle))modeNotice.failed();
     }
     private void coverAction(int action,float x){
         switch(action){
@@ -283,6 +291,8 @@ public final class HomeScreen extends FrameLayout {
                 break;
             case ListeningLayout.BACK:closePlayer();break;
             case ListeningLayout.ALBUM:openMusic();break;
+            case ListeningLayout.REPEAT:case ListeningLayout.SHUFFLE:
+                cycleMode(action==ListeningLayout.SHUFFLE);break;
             case ListeningLayout.PLAY:actions.onMusicToggle();break;
             case ListeningLayout.PREV:actions.onMusicPrev();break;
             case ListeningLayout.NEXT:actions.onMusicNext();break;
@@ -366,8 +376,12 @@ public final class HomeScreen extends FrameLayout {
         }
         return super.dispatchTouchEvent(e)||dockPull.armed;
     }
+    public void releaseIdleImages(){
+        drive.releaseIfIdle();
+        glass.releaseIdleTiles(!running||listening);
+    }
     public void running(boolean on){
-        if(!on){cancelCover();snapDock(bar);}
+        if(!on){modeNotice.clear();cancelCover();snapDock(bar);}
         else if(!running&&page==2&&!listening)snapDock(true);
         running=on;drive.running(on&&page!=2&&getVisibility()==VISIBLE);
         player.running(on&&listening);
@@ -407,7 +421,7 @@ public final class HomeScreen extends FrameLayout {
         if(cover){
             source=store.getString("cover", "");
             // Old asset names and unavailable imports fall back to the new cover.
-            if(source.startsWith("/") ? !new File(source).isFile() : BuiltinWallpaper.find(source)==null)
+            if(!source.startsWith("/")&&BuiltinWallpaper.find(source)==null)
                 source=BuiltinWallpaper.LOL.file;
         }
         header.setContentDescription(cover?"从底部上滑显示底栏，下滑收起，长按进入播放页":"桌面显示选项");
@@ -439,12 +453,51 @@ public final class HomeScreen extends FrameLayout {
                 player.style==ListeningLayout.DESKTOP?CoverRhythm.BARS:CoverRhythm.WAVE;
         spectrum.active(running&&page>=0&&getVisibility()==VISIBLE,style,hub.now);
     }
-    public void refresh(){
+    // Recover a missed repaint after a pause, without redrawing unchanged controls.
+    private int lastShuffle=-1,lastRepeat=-1;
+    private DataHub.Music lastSong;
+    private long lastDuration;
+    private int lastRevision,lastProgress;
+    private boolean lastPlaying;
+    private String lastTitle,lastArtist;
+    public boolean playbackChanged(){
+        DataHub.Music m=hub.now;
+        PlaybackModes state=hub.playbackModes();
+        return lastShuffle!=(state==null?-1:state.revision(true))
+                ||lastRepeat!=(state==null?-1:state.revision(false))
+                ||m!=lastSong||m.trackRevision!=lastRevision||m.playing!=lastPlaying
+                ||m.durationMs!=lastDuration||!android.text.TextUtils.equals(m.title,lastTitle)
+                ||!android.text.TextUtils.equals(m.artist,lastArtist)
+                ||((page!=2||listening)&&m.progressSec()!=lastProgress);
+    }
+    public void refresh(){refresh(UiUpdates.ALL);}
+    public void refresh(int fields){
+        boolean visible=getVisibility()==VISIBLE;
+        if((fields&UiUpdates.STATUS)!=0){
+            if(!visible)inner.refresh();
+            else if(page!=2)indicators.refresh();
+            sheet.refresh();
+        }
+        if(!visible)return;
+        if((fields&UiUpdates.ROAD)!=0&&page!=2)drive.refresh();
+        if((fields&UiUpdates.WEATHER)!=0){
+            if(page!=2)forecast.refresh();
+            else if(!listening)header.invalidate();
+        }
+        if((fields&UiUpdates.MUSIC)==0)return;
+        DataHub.Music m=hub.now;
+        PlaybackModes state=hub.playbackModes();
+        if(state!=null)PowerampGlyphs.prepare(music,player);
+        lastShuffle=state==null?-1:state.revision(true);
+        lastRepeat=state==null?-1:state.revision(false);
+        modeNotice.sync(state);
+        if(page==2&&layout.coverModes!=(state!=null))requestLayout();
+        lastSong=m;lastDuration=m.durationMs;lastRevision=m.trackRevision;
+        lastPlaying=m.playing;lastProgress=m.progressSec();lastTitle=m.title;lastArtist=m.artist;
         if(press.seeking()&&!validSeek())player.touch(0,-1);
-        player.refresh(header.clock);
+        if(listening)player.refresh(header.clock);
+        else if(music.getVisibility()==VISIBLE)music.invalidate();
         updateSpectrum();
-        drive.refresh();music.invalidate();forecast.refresh();header.invalidate();
-        indicators.refresh();inner.refresh();sheet.refresh();
     }
     public void updateClock(String time,String date,String week){
         if(!time.equals(header.clock)||!(date+"   "+week).equals(header.date)){
@@ -462,8 +515,9 @@ public final class HomeScreen extends FrameLayout {
     }
     protected void onMeasure(int ws,int hs){
         int w=MeasureSpec.getSize(ws),h=MeasureSpec.getSize(hs);
-        layout.fit(page,w,h);
+        layout.fit(page,w,h,hub.playbackModes()!=null);
         photo.measure(exact(w),exact(h));glass.measure(exact(w),exact(h));
+        modeNotice.measure(exact(ModeNotice.WIDTH),exact(ModeNotice.HEIGHT));
         if(hasMenu())menu.measure(exact(w),exact(h));
         if(page!=2)indicators.measure(MeasureSpec.makeMeasureSpec(260,MeasureSpec.AT_MOST),exact(layout.status));
         header.measure(exact(page==2?w:340),exact(page==2?h:layout.status));
@@ -481,6 +535,8 @@ public final class HomeScreen extends FrameLayout {
     protected void onLayout(boolean changed,int l,int t,int r,int b){
         photo.layout(0,0,r-l,b-t);glass.layout(0,0,r-l,b-t);
         if(listening)player.layout(0,0,r-l,b-t);
+        int nx=(r-l-ModeNotice.WIDTH)/2;
+        modeNotice.layout(nx,8,nx+ModeNotice.WIDTH,8+ModeNotice.HEIGHT);
         if(hasMenu())menu.layout(0,0,r-l,b-t);
         place(drive,layout.car);place(forecast,layout.weather);place(music,layout.audio);
         place(spectrum,page==2?rhythmBox:layout.audio);
@@ -518,7 +574,7 @@ public final class HomeScreen extends FrameLayout {
     private void cities(){
         final String[][] list=WeatherCities.LIST;
         String[] titles=new String[list.length+1];
-        titles[0]="自动定位";
+        titles[0]="IP 估算";
         int code=prefs.getWeatherManualAdcode(),selected=code==0?0:-1;
         for(int i=0;i<list.length;i++){
             titles[i+1]=list[i][0];
@@ -561,13 +617,17 @@ public final class HomeScreen extends FrameLayout {
     private final class Header extends View {
         String clock="",date="",fullDate="";
         private boolean right;
+        private String formattedDate;
         Header(Context c){
             super(c);setContentDescription("桌面显示选项");
         }
         void refresh(){
             right=store.getBoolean("right",false);
-            String text=new SimpleDateFormat("EEEE  /  MM.dd",Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH);
-            fullDate=text.replace("  /  ","   /   ");
+            if(page==2&&!date.equals(formattedDate)){
+                formattedDate=date;
+                fullDate=new SimpleDateFormat("EEEE   /   MM.dd",Locale.ENGLISH)
+                        .format(new Date()).toUpperCase(Locale.ENGLISH);
+            }
             invalidate();
         }
         protected void onDraw(Canvas c){
@@ -578,7 +638,7 @@ public final class HomeScreen extends FrameLayout {
                 art.number(c,fullDate,x+7,y-114,20,0xfffffaf1,false);
                 art.number(c,clock,x,y-8,145,0xfffff6ec,false);
                 DataHub.Weather w=hub.weather;
-                if(w.usable())art.type(c,w.city+"    ·    "+w.text+"    "+w.temp+"°",x+8,y+114,23,Color.WHITE,false,460);
+                if(w.usable())art.type(c,w.city+"    ·    "+w.text+"    "+w.temp+"°    "+w.ageLabel(),x+8,y+114,23,Color.WHITE,false,460);
                 art.text.clearShadowLayer();
             }else{
                 inner.drawHomeClock(c);

@@ -32,6 +32,46 @@ import java.io.OutputStream;
  * </ol>
  */
 public final class WallpaperStore {
+    // Old installations may reference pictures on a removable drive. Search once
+    // off the UI thread, then merge against the current picks on the UI thread.
+    public static void rescueLegacy(final Context app, final Prefs prefs, final Runnable changed) {
+        final java.util.ArrayList<String> names = prefs.getWallpaperList();
+        String day = prefs.getWallpaperImage(false), night = prefs.getWallpaperImage(true);
+        if (day.length() > 0 && !names.contains(day)) names.add(day);
+        if (night.length() > 0 && !names.contains(night)) names.add(night);
+        if (names.isEmpty()) return;
+        final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        new Thread(new Runnable() {
+            public void run() {
+                final java.util.Map<String,String> found = new java.util.HashMap<String,String>();
+                for (String path : names) {
+                    try {
+                        if (isManaged(app, path) || !isRemovable(path)) continue;
+                        String local = rescue(app, path);
+                        if (local != null && !path.equals(local)) found.put(path, local);
+                    } catch (RuntimeException unavailable) { /* Unmounted during lookup. */ }
+                }
+                if (found.isEmpty()) return;
+                main.post(new Runnable() {
+                    public void run() {
+                        java.util.ArrayList<String> list = prefs.getWallpaperList();
+                        boolean modified = false;
+                        for (int i = 0; i < list.size(); i++) {
+                            String local = found.get(list.get(i));
+                            if (local != null) { list.set(i, local); modified = true; }
+                        }
+                        if (modified) prefs.setWallpaperList(list);
+                        for (int i = 0; i < 2; i++) {
+                            String local = found.get(prefs.getWallpaperImage(i == 1));
+                            if (local != null) { prefs.setWallpaperImage(i == 1, local); modified = true; }
+                        }
+                        if (modified) changed.run();
+                    }
+                });
+            }
+        }, "wp-rescue").start();
+    }
+
 
     private static final String TAG = "WP";
     private static final String DIR_NAME = "wallpapers";

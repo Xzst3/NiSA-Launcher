@@ -12,13 +12,17 @@ import io.github.ybshayu.ns.data.DataHub;
 final class DriveView extends View {
     private final CockpitArt art;
     private final DataHub hub;
+    private Bitmap vehicle;
+    private android.os.AsyncTask<Void,Void,Bitmap> loading;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Path[] edges={new Path(),new Path()};
-    private final Path lamps=new Path();
+    private final Path[] lamps={new Path(),new Path()};
+    private final RectF brakeBar=new RectF();
+    private final Shader[] halos=new Shader[2];
     private final RectF car=new RectF(),ground=new RectF();
     private final Matrix transform=new Matrix();
     private final NumberFormat commas=NumberFormat.getIntegerInstance(Locale.US);
-    private Shader road,white,blue,red,flash,shadow,halo;
+    private Shader road,white,blue,red,flash,shadow;
     private float phase,force,top,center;
     private long last;
     private int speed=-2,fuel=-1;
@@ -41,19 +45,53 @@ final class DriveView extends View {
         wide=panoramic;showData=data;setup();invalidate();
     }
     void running(boolean run){
+        if(active==run)return;
         active=run;last=0;
         removeCallbacks(step);framePending=false;
-        if(run)invalidate();
+        if(run){loadVehicle();invalidate();}
+    }
+    // Both dashboards use the same square artwork. The sprite never exceeds 46%
+    // of the physical screen height, even on the wider layout.
+    private void loadVehicle(){
+        if(loading!=null||vehicle!=null)return;
+        final Context app=getContext().getApplicationContext();
+        final int h=app.getResources().getDisplayMetrics().heightPixels;
+        final int sample=h>0&&h<=640?4:h<=1280?2:1;
+        loading=new android.os.AsyncTask<Void,Void,Bitmap>(){
+            protected Bitmap doInBackground(Void... unused){
+                Bitmap image=CockpitArt.load(app,"encore.png",sample);
+                return image!=null||isCancelled()?image:CockpitArt.load(app,"encore.png",sample*2);
+            }
+            protected void onPostExecute(Bitmap image){
+                if(loading!=this)return;
+                loading=null;
+                vehicle=image;
+                if(active)invalidate();
+            }
+        };
+        loading.execute();
+    }
+    void releaseIfIdle(){
+        if(active)return;
+        if(loading!=null){loading.cancel(false);loading=null;}
+        vehicle=null;
+    }
+    @Override protected void onDetachedFromWindow(){
+        active=false;
+        releaseIfIdle();
+        removeCallbacks(step);
+        framePending=false;
+        last=0;
+        super.onDetachedFromWindow();
     }
     void refresh(){
         if(!active)return;
         long time=SystemClock.elapsedRealtime();
         int v=Math.round(hub.motion.speedKmh(time));float a=hub.motion.intensity(time);
-        int f;long m;
-        synchronized(hub.car){f=hub.car.fuelPercent;m=hub.car.totalMileage;}
+        int f=hub.fuelPercent();long m=hub.totalMileage();
         if(f!=fuel||m!=mileage||v!=lastSpeed||a!=target){
             fuel=f;mileage=m;
-            oil=f>0&&f<=100?f+"%":"";
+            oil=f>=0&&f<=100?f+"%":"";
             odo=m>0&&m<10000000?commas.format(m):"";
             lastSpeed=v;target=a;invalidate();
         }
@@ -82,14 +120,27 @@ final class DriveView extends View {
         lane.reset();lane.moveTo(center-.104f*w,top);lane.lineTo(center+.104f*w,top);
         lane.lineTo(center+.48f*w,h);lane.lineTo(center-.48f*w,h);lane.close();
         float size=Math.min(w,h)*.46f,bottom=h*.786f;
-        float height=art.car==null?size:size*art.car.getHeight()/art.car.getWidth();
+        float height=size;
         car.set(center-size*.5f,bottom-height,center+size*.5f,bottom);
         ground.set(center-.60f*size,bottom-.18f*size,center+.60f*size,bottom+.075f*size);
         shadow=new RadialGradient(0,0,1,0xcb00091c,0x0000091c,Shader.TileMode.CLAMP);
-        halo=new RadialGradient(0,0,1,0xdfff2415,0x00ff1b08,Shader.TileMode.CLAMP);
-        lamps.reset();
-        lamps.moveTo(.059f,.415f);lamps.lineTo(.079f,.454f);lamps.lineTo(.092f,.462f);
-        lamps.lineTo(.145f,.476f);lamps.lineTo(.245f,.485f);
+        // Keep the paths in view coordinates. Subpixel paths scaled up by the old
+        // hardware renderer can produce a stray stroke across the entire car.
+        brakeBar.set(car.left+.414f*size,car.top+.2325f*height,
+                car.left+.586f*size,car.top+.2475f*height);
+        for(int i=0;i<2;i++){
+            float x=i==0?car.left:car.right,dx=i==0?size:-size;
+            Path lamp=lamps[i];lamp.rewind();
+            lamp.moveTo(x+.059f*dx,car.top+.415f*height);
+            lamp.lineTo(x+.079f*dx,car.top+.454f*height);
+            lamp.lineTo(x+.092f*dx,car.top+.462f*height);
+            lamp.lineTo(x+.145f*dx,car.top+.476f*height);
+            lamp.lineTo(x+.245f*dx,car.top+.485f*height);
+            halos[i]=new RadialGradient(0,0,1,0xdfff2415,0x00ff1b08,Shader.TileMode.CLAMP);
+            transform.setScale(.17f*size,.12f*height);
+            transform.postTranslate(x+.10f*dx,car.top+.46f*height);
+            halos[i].setLocalMatrix(transform);
+        }
     }
     private final Path lane=new Path();
     private void edge(Canvas c,Shader shader,float width,int opacity){
@@ -125,8 +176,10 @@ final class DriveView extends View {
         c.save();c.translate(center,ground.centerY());c.scale(ground.width()/2,ground.height()/2);
         p.setShader(shadow);c.drawCircle(0,0,1,p);c.restore();
         p.setShader(null);
-        if(art.car!=null)c.drawBitmap(art.car,null,car,p);
-        if(force<-.1f&&v>0)braking(c,-force);
+        if(vehicle!=null){
+            c.drawBitmap(vehicle,null,car,p);
+            if(force<-.1f&&v>0)braking(c,-force);
+        }
         drawSpeed(c);
         if(wide&&showData)metrics(c);
         if(active&&isShown()&&v>0&&!framePending){
@@ -134,20 +187,23 @@ final class DriveView extends View {
         }
     }
     private void braking(Canvas c,float k){
-        c.save();c.translate(car.left,car.top);c.scale(car.width(),car.height());
-        int alpha=(int)(k*245);
+        float w=car.width();
+        int alpha=(int)(Math.min(1f,k)*245);
+        c.save();
+        c.clipRect(car.left-.08f*w,brakeBar.top-1,car.right+.08f*w,car.top+.6f*car.height());
+        p.setStrokeCap(Paint.Cap.ROUND);
         for(int i=0;i<2;i++){
-            c.save();if(i==1){c.translate(1,0);c.scale(-1,1);}
-            p.setStyle(Paint.Style.FILL);p.setShader(halo);p.setAlpha(alpha);
-            c.save();c.translate(.10f,.46f);c.scale(.17f,.12f);c.drawCircle(0,0,1,p);c.restore();
+            p.setStyle(Paint.Style.FILL);p.setShader(halos[i]);p.setAlpha(alpha);
+            float x=car.left+(i==0?.10f:.90f)*w;
+            c.drawRect(x-.17f*w,car.top+.34f*car.height(),x+.17f*w,car.top+.58f*car.height(),p);
             p.setShader(null);p.setStyle(Paint.Style.STROKE);p.setColor(0xffff1a0d);
-            p.setAlpha(alpha);p.setStrokeWidth(.022f);c.drawPath(lamps,p);
-            p.setColor(0xffffdda6);p.setAlpha(alpha);p.setStrokeWidth(.008f);c.drawPath(lamps,p);
-            c.restore();
+            p.setAlpha(alpha);p.setStrokeWidth(.022f*w);c.drawPath(lamps[i],p);
+            p.setColor(0xffffdda6);p.setAlpha(alpha);p.setStrokeWidth(.008f*w);c.drawPath(lamps[i],p);
         }
-        p.setColor(0xffff250d);p.setAlpha(alpha);p.setStrokeWidth(.015f);
-        c.drawLine(.414f,.24f,.586f,.24f,p);
-        p.setStyle(Paint.Style.FILL);p.setColor(Color.WHITE);c.restore();
+        p.setStyle(Paint.Style.FILL);p.setColor(0xffff250d);p.setAlpha(alpha);
+        float r=brakeBar.height()*.5f;
+        c.drawRoundRect(brakeBar,r,r,p);
+        p.setColor(Color.WHITE);c.restore();
     }
     private void drawSpeed(Canvas c){
         float s=wide?146:110, unit=wide?25:21, y=wide?153:130;

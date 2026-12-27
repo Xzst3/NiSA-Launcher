@@ -28,7 +28,7 @@ public final class SpeedTrendTest {
         check(m.speedKmh(10)==0,"stationary GPS");
         m.sample(SpeedTrend.VEHICLE,50,100);
         m.sample(SpeedTrend.GPS,2,200);
-        m.sample(SpeedTrend.POLL,0,300);
+        m.sample(SpeedTrend.GUIDE,0,300);
         m.sample(SpeedTrend.VEHICLE,Float.NaN,340);
         m.sample(SpeedTrend.VEHICLE,-1,400);
         m.sample(SpeedTrend.VEHICLE,21,50);
@@ -40,6 +40,20 @@ public final class SpeedTrendTest {
         check(m.speedKmh(3600)==22 && m.intensity(3600)==0,"reconnect");
         m.sample(SpeedTrend.GPS,52,4000);
         check(m.speedKmh(4000)==52 && m.intensity(4000)==0,"switched input");
+        SpeedTrend live=new SpeedTrend();
+        check(live.sourceAt(0)==0,"no data");
+        check(live.sample(SpeedTrend.GUIDE,48,100),"guide");
+        check(live.sample(SpeedTrend.GPS,49,110)&&live.sourceAt(110)==SpeedTrend.GPS,"GPS override");
+        check(!live.sample(SpeedTrend.GUIDE,42,1510),"recent GPS takes priority");
+        check(live.sample(SpeedTrend.GUIDE,40,3000),"guide after GPS timeout");
+        live.disconnected();
+        check(live.speedKmh(3000)==40,"vehicle disconnect does not clear guide");
+        check(live.sample(SpeedTrend.VEHICLE,59,3100),"future vehicle source");
+        check(!live.sample(SpeedTrend.GPS,40,3200),"vehicle has priority");
+        live.disconnected();
+        check(live.sourceAt(3210)==0&&live.speedKmh(3210)<0,"drop vehicle sample immediately");
+        check(live.sample(SpeedTrend.GPS,31,3300)&&live.intensity(3300)==0,"no cross-source pulse");
+        check(live.sourceAt(5901)==0,"source timeout");
         System.out.println("PASS speed trends, jitter (6 rates), standstill, priorities, invalid data, timeout, reconnect");
     }
 }

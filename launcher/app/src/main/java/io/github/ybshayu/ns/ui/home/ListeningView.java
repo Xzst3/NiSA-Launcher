@@ -5,6 +5,7 @@ import android.graphics.*;
 import android.os.SystemClock;
 import android.view.View;
 import io.github.ybshayu.ns.data.DataHub;
+import io.github.ybshayu.ns.data.PlaybackModes;
 
 /** Fullscreen player. Only the FFT overlay redraws continuously. */
 final class ListeningView extends View {
@@ -15,6 +16,7 @@ final class ListeningView extends View {
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG|Paint.DITHER_FLAG);
     private final RectF album=new RectF(),tmp=new RectF();
     private final Path triangle=new Path();
+    private final ModeIcons modes=new ModeIcons();
     private Bitmap image;
     private Shader picture,back,oldPicture,oldBack;
     private long changed;
@@ -33,7 +35,7 @@ final class ListeningView extends View {
     ListeningView(Context context,CockpitArt art,DataHub hub,GlassLayer glass){
         super(context);this.art=art;this.hub=hub;this.glass=glass;
         setVisibility(GONE);
-        setContentDescription("音乐播放页，轻点空白处隐藏或显示顶部按钮，长按返回封面，左右滑动切歌");
+        setContentDescription("音乐播放页，轻点空白处隐藏或显示顶部按钮，长按返回封面，左右滑动切歌，左端切换循环，右端切换随机");
         triangle.moveTo(-12,-16);
         triangle.quadTo(-12,-21,-7,-18);
         triangle.lineTo(17,-3);
@@ -142,16 +144,22 @@ final class ListeningView extends View {
         art.number(c,clock,getWidth()-92,46,28,WHITE,true);
         DataHub.Music song=hub.now;
         String name=song.title;
-        if(name==null||name.length()==0)name=song.source==1&&song.freq>0?
-                DataHub.freqText(song.band,song.freq):song.playing?"正在播放":"未在播放";
+        if(name==null||name.length()==0)name=song.playing?"正在播放":"未在播放";
         float s=box.size;
-        String artist=song.source==1?"":song.artist;
+        String artist=song.artist;
         if(artist==null||artist.length()==0)artist=song.album;
         boolean single=artist==null||artist.length()==0;
         float offset=style==ListeningLayout.SIMPLE?box.side*.092f:0;
         art.type(c,name,box.x-2,(single?(box.title+box.artist)*.5f:box.title)+offset,56*s,WHITE,false,box.w);
         if(!single)art.type(c,artist,box.x,box.artist+offset,29*s,SOFT,false,box.w);
-        if(song.source!=1)drawTrack(c,song);
+        drawTrack(c,song);
+        PlaybackModes state=hub.playbackModes();
+        box.showModes(state!=null);
+        if(state!=null){
+            float scale=box.size*1.68f;
+            modes.draw(c,state,false,box.center-2*box.step,box.controls,scale,WHITE,pressed==ListeningLayout.REPEAT);
+            modes.draw(c,state,true,box.center+2*box.step,box.controls,scale,WHITE,pressed==ListeningLayout.SHUFFLE);
+        }
         for(int i=-1;i<=1;i++)drawButton(c,i,song.playing);
     }
     private void drawTools(Canvas c){
@@ -177,11 +185,13 @@ final class ListeningView extends View {
         return (m<10?"0":"")+m+":"+(s<10?"0":"")+s;
     }
     private void drawTrack(Canvas c,DataHub.Music song){
-        int length=(int)Math.min(Integer.MAX_VALUE,Math.max(0,song.durationMs/1000));
-        int sec=drag>=0?(int)(drag*length):Math.max(0,song.progressSec());
+        long durationMs=Math.max(0,song.durationMs);
+        long positionMs=drag>=0?(long)(drag*durationMs):song.progressMs();
+        float fraction=durationMs>0?Math.min(1f,(float)positionMs/durationMs):0;
+        int length=(int)Math.min(Integer.MAX_VALUE,durationMs/1000L);
+        int sec=(int)Math.min(Integer.MAX_VALUE,Math.max(0,positionMs)/1000L);
         if(sec!=lastSec){elapsed=fmt(sec);lastSec=sec;}
         if(length!=lastLength){duration=length==0?"--:--":fmt(length);lastLength=length;}
-        float fraction=drag>=0?drag:length==0?0:Math.min(1f,(float)sec/length);
         float x=box.x,w=box.w,y=box.track,r=drag>=0?9:6;
         tmp.set(x,y-r,x+w,y+r);
         p.setColor(0x3bffffff);c.drawRoundRect(tmp,r,r,p);

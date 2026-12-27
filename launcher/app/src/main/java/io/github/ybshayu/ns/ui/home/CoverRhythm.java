@@ -14,7 +14,33 @@ final class CoverRhythm {
     // The edges are fixed. Compute their taper once, even on devices without hardware rendering.
     private final float[] taper=new float[STEPS+1], detail=new float[STEPS+1];
     private float strength;
-    private double seconds;
+    private final Wave low=new Wave(2.2,2.25), midWave=new Wave(4.3,.84), high=new Wave(1.4,2.7);
+
+    // sin(position + phase) = sin(position) cos(phase) + cos(position) sin(phase).
+    // Only the 8 layer phases change. The 72 horizontal samples never move.
+    private static final class Wave {
+        final float[] sinX=new float[STEPS],cosX=new float[STEPS];
+        final float[] sinT=new float[LAYERS],cosT=new float[LAYERS];
+        final double shift;
+        Wave(double cycles,double spread){
+            shift=spread/(LAYERS-1);
+            for(int i=1;i<STEPS;i++){
+                double x=2*Math.PI*i*cycles/STEPS;
+                sinX[i]=(float)Math.sin(x);
+                cosX[i]=(float)Math.cos(x);
+            }
+        }
+        void phase(double t){
+            for(int layer=0;layer<LAYERS;layer++){
+                double a=t+shift*layer;
+                sinT[layer]=(float)Math.sin(a);
+                cosT[layer]=(float)Math.cos(a);
+            }
+        }
+        float at(int layer,int i){
+            return sinX[i]*cosT[layer]+cosX[i]*sinT[layer];
+        }
+    }
 
     CoverRhythm(){
         for(int i=1;i<STEPS;i++)taper[i]=(float)Math.pow(Math.sin(Math.PI*i/STEPS),1.35);
@@ -35,7 +61,11 @@ final class CoverRhythm {
         }
         bass/=7;mid/=15;
         strength=.1f*peak+1.2f*bass+.52f*mid;
-        seconds=frameTime*.001;
+        if(strength==0)return;
+        double seconds=frameTime*.001;
+        low.phase(1.75*seconds);
+        midWave.phase(-1.12*seconds);
+        high.phase(.9*seconds);
         for(int i=1;i<STEPS;i++){
             float local=.6f*band(levels,(float)i/STEPS)+.4f*mid;
             detail[i]=15+17*local;
@@ -43,10 +73,13 @@ final class CoverRhythm {
     }
     float offset(int layer,int i){
         if(i==0||i==STEPS||strength==0)return 0;
-        double a=(double)layer/(LAYERS-1),q=2*Math.PI*i/STEPS;
-        double z=27*Math.sin(q*2.2+1.75*seconds+a*2.25)
-                +detail[i]*Math.sin(q*4.3-1.12*seconds+a*.84)
-                +19*Math.sin(q*1.4+seconds*.9+a*2.7);
-        return 17.64f*(float)Math.tanh(z*strength*taper[i]/49);
+        float z=27*low.at(layer,i)+detail[i]*midWave.at(layer,i)+19*high.at(layer,i);
+        // |x| <= (27 + 32 + 19) * 1.82 / 49 < 2.90 for normalized FFT levels.
+        // Padé [7/6] approximation of tanh on that interval, checked against the
+        // original curve. No per-point native math calls on Dalvik.
+        float x=z*strength*taper[i]/49f;
+        float x2=x*x;
+        return 17.64f*x*(135135f+x2*(17325f+x2*(378f+x2)))/
+                (135135f+x2*(62370f+x2*(3150f+x2*28f)));
     }
 }
