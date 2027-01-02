@@ -738,11 +738,7 @@ public class HomeActivity extends Activity implements UiUpdates.Listener, DataHu
         boolean measure = flightLog.isLogEnabled();
         long t0 = measure ? SystemClock.elapsedRealtime() : 0;
         home.refresh(fields);
-        if ((fields & UiUpdates.ROAD) != 0) {
-            applyNavDim();
-            if(current==PAGE_SETTINGS&&pages[PAGE_SETTINGS]!=null)
-                ((SettingsPage)pages[PAGE_SETTINGS]).refreshBrake(hub);
-        }
+        if ((fields & UiUpdates.ROAD) != 0) applyNavDim();
 
         if ((fields & UiUpdates.WEATHER) != 0 && current == PAGE_SETTINGS && pages[PAGE_SETTINGS] != null) {
             ((SettingsPage) pages[PAGE_SETTINGS]).setWeatherState(weatherStateText());

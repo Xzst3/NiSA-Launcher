@@ -2,6 +2,7 @@ package io.github.ybshayu.ns.ui.home;
 
 /** Unitless animation state shared by both dashboards. All times are elapsed ms. */
 final class RoadMotion {
+    private static final int HOLD_MS=150;
     private long last=-1, holdUntil=-1;
     private int previous=-1;
     private float held;
@@ -20,7 +21,7 @@ final class RoadMotion {
     }
 
     // -1 means the brake input is unconfirmed. Speed trend alone then drives the cues.
-    void step(long now,int speed,float trend,int brake){
+    void step(long now,int speed,float trend,int brake,long pressedAt){
         if(last>=0&&(now<last||previous>0&&now-last>500))reset();
         float dt=last<0?.04f:Math.min(.12f,(now-last)*.001f);
         last=now;
@@ -29,9 +30,12 @@ final class RoadMotion {
         previous=speed;
         if(speed<0&&brake<0){holdUntil=-1;held=0;}
         if(braking>0){
-            holdUntil=now+150;
+            holdUntil=now+HOLD_MS;
             held=braking;
         }else if(now<holdUntil)braking=held;
+        // A press and release can arrive in one coalesced UI update. Give
+        // the tap its original hold window without extending it every frame.
+        if(brake==0&&pressedAt>=0&&now-pressedAt<HOLD_MS)braking=1;
         // Retain brightness and position across repeated taps. Gradual release
         // prevents a short gap from flashing the edges back to blue.
         red=approach(red,braking,dt,braking>red?.075f:.20f);

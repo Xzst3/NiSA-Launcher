@@ -78,8 +78,7 @@ public class SettingsPage extends Page {
     private PackageInfo version;
 
     private TextView healthVehicle, healthSpeed, healthPlayer, healthAmap, healthWeather, healthNet, healthGps, healthLog;
-    private TextView healthSource,healthWheel,healthPower,healthSound,healthBt,healthTemp,healthSteer,healthBrake;
-    private TextView[] brakeChoices;
+    private TextView healthSource,healthWheel,healthPower,healthSound,healthBt,healthTemp,healthSteer;
     private boolean amapInstalled;
     private final Runnable healthRefresh = new Runnable() {
         public void run() {
@@ -256,53 +255,12 @@ public class SettingsPage extends Page {
             healthTemp=healthRow(c,cH,"车外温度");
             healthSteer=healthRow(c,cH,"转向信号 · 原始值 / 满舵");
             healthPower=healthRow(c,cH,"车机供电");
-            healthBrake=healthRow(c,cH,"刹车信号");
-            brakeSettings(c,cH);
         }
         healthAmap = healthRow(c, cH, "高德导航");
         healthWeather = healthRow(c, cH, "天气");
         healthNet = healthRow(c, cH, "网络");
         healthGps = healthRow(c, cH, "系统 GPS");
         healthLog = healthRow(c, cH, "运行日志");
-    }
-
-    private void brakeSettings(Context c,LinearLayout parent){
-        final DataHub hub=DataHub.get(c);
-        parent.addView(Ui.text(c,"停车确认信号跟随踏板变化后，选择踩下时的值。无法确认请保留「按车速」。",
-                19,Palette.TX,false),Ui.lpm(-1,-2,0,0,0,0,10));
-        LinearLayout row=Ui.row(c);
-        String[] labels={"按车速","踩下为 0","踩下为 1"};
-        brakeChoices=new TextView[labels.length];
-        for(int i=0;i<labels.length;i++){
-            final int value=i-1;
-            TextView choice=Ui.text(c,labels[i],21,Palette.TX,true);
-            choice.setGravity(Gravity.CENTER);
-            choice.setOnClickListener(new OnClickListener(){
-                public void onClick(View v){
-                    if(hub.brakeMode()==value)return;
-                    hub.setBrakeMode(value);
-                    showBrakeMode(value);
-                    if(value>=0&&hub.brakeLevel()<0&&listener!=null)
-                        listener.toast("等待刹车信号变化，暂按车速显示");
-                }
-            });
-            brakeChoices[i]=choice;
-            row.addView(choice,Ui.lpm(0,54,1,i==0?0:12,0,0,0));
-        }
-        showBrakeMode(hub.brakeMode());
-        parent.addView(row,Ui.lpm(-1,-2,0,0,0,0,18));
-    }
-    private void showBrakeMode(int value){
-        for(int i=0;i<brakeChoices.length;i++){
-            boolean on=i-1==value;
-            TextView key=brakeChoices[i];
-            key.setSelected(on);
-            key.setTextColor(on?0xffffffff:Palette.pageTxt());
-            key.setBackground(Ui.glass(13,on?0xff286ad0:Palette.CHIP_BG,on?0:Palette.CHIP_BD));
-        }
-    }
-    public void refreshBrake(DataHub hub){
-        if(activeSection==3&&healthBrake!=null)Ui.setText(healthBrake,hub.brakeStatus());
     }
 
     private void logSettings(Context c) {
@@ -927,7 +885,6 @@ public class SettingsPage extends Page {
             setHealth(healthSound,hub.soundStatus(),Palette.TX);
             setHealth(healthTemp,hub.outsideTemperature().isEmpty()?"—":hub.outsideTemperature(),Palette.TX);
             setHealth(healthSteer,hub.steeringStatus(),Palette.TX);
-            setHealth(healthBrake,hub.brakeStatus(),Palette.TX);
             setHealth(healthPower,hub.powerStatus(),Palette.TX);
         }
 

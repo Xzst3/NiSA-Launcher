@@ -1,27 +1,19 @@
 package io.github.ybshayu.ns.data;
 
-/** A binary, change-only MCU input. Its polarity depends on the installation. */
+/** Read-only state.brake input for the road and rear lights. */
 final class BrakeSignal {
-    private int raw=-1, changes, pressedValue=-1;
-    private String summary="暂无信号";
+    private int raw=-1;
+    private long pressedAt=-1;
 
-    void configure(int value){pressedValue=RkSignals.flag(value);}
-    int mode(){return pressedValue;}
-    String status(){return summary;}
-
-    void observe(int value){
+    void observe(int value,long now){
         value=RkSignals.flag(value);
-        if(raw==value)return;
-        if(raw<0||value<0)changes=0;
-        else changes++;
+        // Some units boot high. Require a fresh 0 -> 1 after each connection.
+        if(value<0)pressedAt=-1;
+        else if(raw==0&&value==1)pressedAt=now;
         raw=value;
-        summary=raw<0?"暂无信号":"原始值 "+raw+"  ·  变化 "+changes+" 次";
     }
 
-    // Do not interpret the power-on default as an active brake. The service
-    // sends changes only, so a confirmed held input must not expire on a timer.
-    int level(){
-        if(pressedValue<0||raw<0||changes==0)return -1;
-        return raw==pressedValue?1:0;
-    }
+    // The MCU only reports changes. A held pedal must not time out.
+    int level(){return pressedAt<0?-1:raw;}
+    long pressedAt(){return pressedAt;}
 }

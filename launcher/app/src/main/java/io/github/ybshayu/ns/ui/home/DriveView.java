@@ -26,6 +26,7 @@ final class DriveView extends View {
     private final RoadMotion cue=new RoadMotion();
     private float top,center;
     private int brake=-1;
+    private long pressedAt=-1;
     private int speed=-2,fuel=-1;
     private long mileage=-1;
     private String digits="",oil="",odo="",outside="";
@@ -97,7 +98,8 @@ final class DriveView extends View {
         // A frame can expire the speed between two GPS updates. Compare against
         // what was actually drawn so an identical speed can replace the dashes.
         String temp=hub.outsideTemperature();
-        if(f==fuel&&m==mileage&&v==speed&&a==target&&brake==hub.brakeLevel()&&outside.equals(temp))return;
+        if(f==fuel&&m==mileage&&v==speed&&a==target&&brake==hub.brakeLevel()
+                &&pressedAt==hub.brakePressedAt()&&outside.equals(temp))return;
         outside=temp;
         if(f!=fuel||m!=mileage){
             fuel=f;mileage=m;
@@ -174,7 +176,8 @@ final class DriveView extends View {
         if(v!=speed){speed=v;digits=v<0?"–":String.valueOf(v);}
         target=hub.motion.intensity(t);
         brake=hub.brakeLevel();
-        cue.step(t,v,target,brake);
+        pressedAt=hub.brakePressedAt();
+        cue.step(t,v,target,brake,pressedAt);
         p.setStyle(Paint.Style.FILL);p.setShader(road);p.setAlpha(255);
         c.drawPath(lane,p);
         float stroke=wide?4.4f:3.8f;

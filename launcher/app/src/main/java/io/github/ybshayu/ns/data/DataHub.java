@@ -220,14 +220,8 @@ public final class DataHub implements VehicleAdapter.Listener {
         if(r==null)return "—";
         return (r.mute==1?"已静音":r.volume<0?"—":r.volume+" / 40")+(r.gpsSound==1?" · 导航播报":"");
     }
-    public String brakeStatus(){return brake.status();}
     public int brakeLevel(){return brake.level();}
-    public int brakeMode(){return brake.mode();}
-    public void setBrakeMode(int pressedValue){
-        brake.configure(pressedValue);
-        musicPrefs.edit().putInt("rk.brake.pressed",brake.mode()).apply();
-        notifyCar();
-    }
+    public long brakePressedAt(){return brake.pressedAt();}
     public boolean carTrack(){return now==vehicleTrack&&vehicleTrack!=null;}
     public boolean radioSelected(){return carTrack()&&car()!=null&&car().source==RkSignals.RADIO;}
     public String activeCarPackage(){return carTrack()&&audio!=null?audio.packageName():"";}
@@ -317,7 +311,6 @@ public final class DataHub implements VehicleAdapter.Listener {
     private DataHub(Context c) {
         ctx = c.getApplicationContext();
         musicPrefs=ctx.getSharedPreferences("cockpit",Context.MODE_PRIVATE);
-        brake.configure(musicPrefs.getInt("rk.brake.pressed",-1));
         lastPlayer=musicPrefs.getString(MusicTarget.LAST,"");
         poweramp=new PowerampClient(ctx,this);
         prefs = new Prefs(ctx);
@@ -371,7 +364,7 @@ public final class DataHub implements VehicleAdapter.Listener {
         boolean busy=carBusy();
         vehicle=state;
         RkSignals signals=car();
-        brake.observe(signals==null||signals.asleep()?-1:signals.brake);
+        brake.observe(signals==null||signals.asleep()?-1:signals.brake,SystemClock.elapsedRealtime());
         if(state==null){
             motion.disconnected();
             onVehicleAudio(null,null);
