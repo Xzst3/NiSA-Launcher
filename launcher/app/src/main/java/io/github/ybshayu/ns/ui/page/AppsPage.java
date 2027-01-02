@@ -3,6 +3,7 @@ package io.github.ybshayu.ns.ui.page;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.StateListDrawable;
@@ -11,9 +12,11 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import io.github.ybshayu.ns.ui.AppDrag;
+import io.github.ybshayu.ns.ui.AppLabelSizes;
 import io.github.ybshayu.ns.ui.AppOrder;
 import android.view.KeyEvent;
 import android.view.View;
@@ -58,6 +61,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
 
     private final AppRepo repo;
     private final Prefs prefs;
+    private final AppLabelSizes sizes;
     private final List<AppRepo.Entry> visible = new ArrayList<AppRepo.Entry>();
     private final TextView[] segments = new TextView[CATEGORIES.length];
     private final DrawerGrid grid;
@@ -67,7 +71,8 @@ public class AppsPage extends Page implements AppRepo.Listener {
     private final IconView clear;
     private final TextView empty;
     private Listener listener;
-    private int category;
+    private int category, styledCategory=-1;
+    private LinkedHashMap<String,AppRepo.Entry> appOrder;
     private FrameLayout menu;
     private ImageView menuIcon;
     private AppRepo.Entry menuApp;
@@ -82,6 +87,8 @@ public class AppsPage extends Page implements AppRepo.Listener {
         this.menuBackground=menuBackground;
         this.repo=repo;
         this.prefs=prefs;
+        DisplayMetrics display=c.getResources().getDisplayMetrics();
+        sizes=new AppLabelSizes(display.widthPixels,display.heightPixels);
         toolRow=Ui.row(c);
         toolRow.setGravity(Gravity.CENTER_VERTICAL);
         toolRow.setFocusableInTouchMode(true);
@@ -93,7 +100,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
         categories.setBackground(Ui.glass(29,0x1fffffff,0));
         for(int index=0;index<CATEGORIES.length;index++){
             final int id=index;
-            TextView tab=label(CATEGORIES[index],21,MUTED);
+            TextView tab=label(CATEGORIES[index],sizes.drawer-1,MUTED);
             tab.setOnClickListener(new OnClickListener(){
                 public void onClick(View v){
                     closeKeyboard();
@@ -105,7 +112,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
             categories.addView(tab,Ui.lp(0,-1,1));
             segments[index]=tab;
         }
-        toolRow.addView(categories,Ui.lp(520,58));
+        toolRow.addView(categories,Ui.lp(570,60));
 
         toolRow.addView(Ui.spacer(c));
 
@@ -113,25 +120,26 @@ public class AppsPage extends Page implements AppRepo.Listener {
         searchBox.setGravity(Gravity.CENTER_VERTICAL);
         searchBox.setPadding(18,0,5,0);
         searchBox.setBackground(Ui.glass(28,0x20ffffff,0));
-        searchBox.addView(Ui.icon(c,IconPaths.SEARCH,26,MUTED),Ui.lp(26,26));
+        searchBox.addView(Ui.icon(c,IconPaths.SEARCH,29,MUTED),Ui.lp(29,29));
         input=new EditText(c);
         input.setBackground(null);
         input.setSingleLine(true);
         input.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);
-        input.setTextSize(TypedValue.COMPLEX_UNIT_PX,20);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_PX,sizes.drawer-1);
         input.setHint("搜索应用");
         input.setTextColor(WHITE);
         input.setHintTextColor(MUTED);
         input.setPadding(12,0,0,0);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setTypeface(Typeface.DEFAULT_BOLD);
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         searchBox.addView(input,Ui.lp(0,-1,1));
-        clear=Ui.icon(c,IconPaths.CROSS,24,WHITE);
+        clear=Ui.icon(c,IconPaths.CROSS,28,WHITE);
         clear.setContentDescription("清除搜索");
         clear.setVisibility(INVISIBLE);
         FrameLayout clearButton=Ui.frame(c);
-        clearButton.addView(clear,Ui.flGravity(24,24,Gravity.CENTER));
-        searchBox.addView(clearButton,Ui.lp(48,-1));
+        clearButton.addView(clear,Ui.flGravity(28,28,Gravity.CENTER));
+        searchBox.addView(clearButton,Ui.lp(54,-1));
         searchBox.setOnClickListener(new OnClickListener(){
             public void onClick(View v){
                 input.requestFocus();
@@ -159,16 +167,15 @@ public class AppsPage extends Page implements AppRepo.Listener {
                 closeKeyboard();return true;
             }
         });
-        toolRow.addView(searchBox,Ui.lp(292,56));
+        toolRow.addView(searchBox,Ui.lp(340,60));
 
         FrameLayout pane=Ui.frame(c);
         body.addView(pane,Ui.lp(-1,0,1));
         grid=new DrawerGrid(c);
         grid.setAdapter(adapter);
         pane.addView(grid,Ui.flp(-1,-1));
-        empty=label("",22,MUTED);
+        empty=label("",sizes.drawer,MUTED);
         pane.addView(empty,Ui.flGravity(-1,80,Gravity.CENTER));
-        update(true);
     }
 
     private TextView label(String text,int size,int color){
@@ -189,7 +196,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
     @Override protected void onAttachedToWindow(){
         super.onAttachedToWindow();
         repo.addListener(this);
-        update(false);
+        onAppsChanged();
     }
 
     @Override protected void onDetachedFromWindow(){
@@ -240,8 +247,9 @@ public class AppsPage extends Page implements AppRepo.Listener {
         return text.length()==0||text.equals(app.pkg)?"未命名应用":text;
     }
 
-    /** A package may have multiple launch aliases. Keep just the first one, in repo order. */
+    /** Only package refreshes and drag reorder change this list. Share it across search keystrokes. */
     private LinkedHashMap<String,AppRepo.Entry> ordered(){
+        if(appOrder!=null)return appOrder;
         LinkedHashMap<String,AppRepo.Entry> apps=new LinkedHashMap<String,AppRepo.Entry>();
         LinkedHashMap<String,AppRepo.Entry> ordered=new LinkedHashMap<String,AppRepo.Entry>();
         for(AppRepo.Entry item:repo.apps())if(!apps.containsKey(item.pkg))apps.put(item.pkg,item);
@@ -250,10 +258,12 @@ public class AppsPage extends Page implements AppRepo.Listener {
             if(item!=null)ordered.put(pkg,item);
         }
         ordered.putAll(apps);
+        appOrder=ordered;
         return ordered;
     }
 
     @Override public void onAppsChanged(){
+        appOrder=null;
         if(menuApp!=null){
             AppRepo.Entry current=ordered().get(menuApp.pkg);
             if(current==null)dismissUninstallOverlay();
@@ -287,14 +297,16 @@ public class AppsPage extends Page implements AppRepo.Listener {
             if(category==1&&!fav.contains(item.pkg))continue;
             if(category==2&&item.system)continue;
             if(category==3&&!item.system)continue;
-            if(!name(item).toLowerCase(Locale.ROOT).contains(query))continue;
+            if(!query.isEmpty()&&!item.searchName.contains(query))continue;
             visible.add(item);
         }
-        for(int i=0;i<segments.length;i++){
+        if(styledCategory!=category)for(int i=0;i<segments.length;i++){
+            if(styledCategory>=0&&i!=category&&i!=styledCategory)continue;
             segments[i].setBackground(button(i==category?ACCENT:0,24));
             segments[i].setSelected(i==category);
             segments[i].setTextColor(i==category?WHITE:MUTED);
         }
+        styledCategory=category;
         String msg;
         if(!repo.loaded())msg="正在读取应用…";
         else if(query.length()>0)msg="没有匹配的应用";
@@ -330,6 +342,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
                 for(AppRepo.Entry app:visible)subset.add(app.pkg);
                 if(AppOrder.moveVisible(order,subset,from,to)){
                     prefs.setAppOrder(order);
+                    appOrder=null;
                     update(false);
                 }
             }
@@ -358,7 +371,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
             setOverScrollMode(OVER_SCROLL_NEVER);
             setSelector(new ColorDrawable(0));
             setStretchMode(STRETCH_COLUMN_WIDTH);
-            setHorizontalSpacing(8);
+            setHorizontalSpacing(AppLabelSizes.GRID_GAP);
             setVerticalSpacing(8);
             setNumColumns(6);
         }
@@ -366,11 +379,11 @@ public class AppsPage extends Page implements AppRepo.Listener {
             super.onSizeChanged(w,h,oldw,oldh);
             if(w<1||h<1)return;
             // Keep every row anchored at the same origin across searches and filters.
-            int columns=Math.max(4,Math.min(10,w/196));
+            int columns=sizes.columns(w);
             if(columns!=cols){cols=columns;setNumColumns(cols);}
             cellHeight=Math.max(147,Math.min(178,(h-42)/3));
             iconSize=cellHeight<158?76:90;
-            setPadding(14,10,14,10);
+            setPadding(AppLabelSizes.GRID_EDGE,10,AppLabelSizes.GRID_EDGE,10);
         }
     }
 
@@ -401,10 +414,9 @@ public class AppsPage extends Page implements AppRepo.Listener {
             picture=new ImageView(c);
             picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
             stack.addView(picture,Ui.lp(84,84));
-            title=label("",21,WHITE);
-            title.setTextColor(WHITE);
-            title.setPadding(5,0,5,0);
-            stack.addView(title,Ui.lpm(-1,31,0,0,12,0,0));
+            title=label("",sizes.drawer,WHITE);
+            title.setPadding(AppLabelSizes.LABEL_INSET,0,AppLabelSizes.LABEL_INSET,0);
+            stack.addView(title,Ui.lpm(-1,38,0,0,10,0,0));
             addView(stack,Ui.flp(-1,-1));
             setBackground(button(0,24));
             setOnClickListener(new OnClickListener(){
@@ -476,7 +488,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
         menuIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         showIcon(menuIcon,item);
         head.addView(menuIcon,Ui.lpm(68,68,0,6,0,18,0));
-        TextView title=label(name(item),25,WHITE);
+        TextView title=label(name(item),sizes.drawer+3,WHITE);
         title.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL);
         head.addView(title,Ui.lp(0,-2,1));
         FrameLayout cancel=Ui.frame(c);
@@ -519,7 +531,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
             });
         }
         panel.addView(actions,Ui.lpm(-1,106,0,0,21,0,0));
-        int panelWidth=48+actions.getChildCount()*152+(actions.getChildCount()-1)*10;
+        int panelWidth=48+actions.getChildCount()*178+(actions.getChildCount()-1)*10;
         FrameLayout.LayoutParams params=Ui.flGravity(panelWidth,-2,Gravity.CENTER);
         if(anchor!=null){
             // Place the card away from the held icon and below the top transfer hint.
@@ -542,7 +554,7 @@ public class AppsPage extends Page implements AppRepo.Listener {
         action.setGravity(Gravity.CENTER);
         action.setBackground(button(0x14ffffff,19));
         action.addView(Ui.icon(c,path,31,color),Ui.lp(31,31));
-        action.addView(label(text,19,color),Ui.lpm(-1,-2,0,0,9,0,0));
+        action.addView(label(text,sizes.drawer-2,color),Ui.lpm(-1,-2,0,0,9,0,0));
         action.setOnClickListener(click);
         parent.addView(action,Ui.lpm(0,-1,1,parent.getChildCount()==0?0:10,0,0,0));
     }

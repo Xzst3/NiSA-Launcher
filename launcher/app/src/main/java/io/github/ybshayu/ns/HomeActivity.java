@@ -21,6 +21,7 @@ import io.github.ybshayu.ns.data.BuiltinWallpaper;
 import io.github.ybshayu.ns.data.DataHub;
 import io.github.ybshayu.ns.data.UiUpdates;
 import io.github.ybshayu.ns.data.Prefs;
+import io.github.ybshayu.ns.data.RkPlatform;
 import io.github.ybshayu.ns.data.DynamicWallpaperStore;
 import io.github.ybshayu.ns.ui.DynamicWallpaperView;
 import io.github.ybshayu.ns.ui.Palette;
@@ -45,7 +46,7 @@ import java.util.Calendar;
  * stage 里依次是壁纸 → 主页 → 内页 → 悬浮窗 → toast。
  * DataHub 汇总系统、导航、天气与音乐数据。
  */
-public class HomeActivity extends Activity implements UiUpdates.Listener {
+public class HomeActivity extends Activity implements UiUpdates.Listener, DataHub.CarListener {
 
     /* 内页索引 */
     private static final int PAGE_APPS = 0;
@@ -177,7 +178,9 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
         boolean bootWindow = (getIntent() != null
                 && getIntent().getBooleanExtra("fromBoot", false))
                 || SystemClock.elapsedRealtime() < 60000;
-        if (bootWindow) {
+        // rkpx3 can display an OEM surface before reporting it to Android.
+        // Let the selected HOME handler run naturally. Never race it with timers.
+        if (bootWindow && !RkPlatform.factoryBoot()) {
             main.postDelayed(bootReassertTask, 8000);
             main.postDelayed(bootReassertTask, 20000);
             main.postDelayed(bootReassertTask, 35000);
@@ -211,7 +214,7 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
 
     // This is a window-local blackout. Never write system brightness or suspend the device.
     private void setScreenBlank(boolean blank) {
-        if (screenBlank == blank || (blank && (!wallpaperResumed || !hasWindowFocus()))) return;
+        if (screenBlank == blank || (blank && (!wallpaperResumed || !hasWindowFocus() || hub.carBusy()))) return;
         screenBlank = blank;
         swipe.cancel();
         swipeConsumed = false;
@@ -234,7 +237,7 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
         }
         attrs.screenBrightness = blank ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF : savedBrightness;
         window.setAttributes(attrs);
-        home.running(!blank && wallpaperResumed && current < 0);
+        home.running(!blank && wallpaperResumed && current < 0 && !hub.carBusy());
         updateWallpaperPlayback();
         bindUi();
     }
@@ -264,14 +267,24 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
             home.closePlayer();
         }
         wallpaperResumed = true;
-        home.running(current < 0);
+        hub.observeCar(this);
+        onCarAvailabilityChanged();
+    }
+
+    @Override public void onCarAvailabilityChanged() {
+        if (!wallpaperResumed || destroyed) return;
+        if (hub.carBusy() && screenBlank) {
+            setScreenBlank(false);
+            return;
+        }
+        home.running(current < 0 && !screenBlank && !hub.carBusy());
         updateWallpaperPlayback();
         bindUi();
     }
 
     private void bindUi() {
         main.removeCallbacks(tick);
-        if (screenBlank || !wallpaperResumed) {
+        if (screenBlank || !wallpaperResumed || hub.carBusy()) {
             hub.pauseUi(this);
             return;
         }
@@ -289,6 +302,8 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
         swipe.cancel();
         swipeConsumed = false;
         wallpaperResumed = false;
+        hub.unobserveCar(this);
+        heldMediaKey=0;
         setScreenBlank(false);
         home.running(false);
         updateWallpaperPlayback();
@@ -314,7 +329,7 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
             wallpaperTask = null;
         }
         if (dynamicWallpaper != null) dynamicWallpaper.setVideo("");
-        if (hub != null) hub.pauseUi(this);
+        if (hub != null) {hub.unobserveCar(this);hub.pauseUi(this);}
         if (appRepo != null) appRepo.stop();
         main.removeCallbacksAndMessages(null);
         super.onDestroy();
@@ -409,16 +424,16 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
             }
 
             public void onMusicToggle() {
-                hub.musicPlayPause();
+                hub.musicPlayPause(home.idlePowerampTarget());
                 refresh();
             }
 
             public void onMusicPrev() {
-                hub.musicPrev();
+                hub.musicPrev(home.idlePowerampTarget());
             }
 
             public void onMusicNext() {
-                hub.musicNext();
+                hub.musicNext(home.idlePowerampTarget());
             }
 
             public void onSeek(float ratio) {
@@ -434,8 +449,8 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
                 refreshWeather(true);
             }
 
-            public boolean onToggle(int which, boolean on) {
-                return onConnToggle(which, on);
+            public boolean onToggle(int which, boolean on, Runnable rejected) {
+                return onConnToggle(which, on, rejected);
             }
 
             public void onPageChanged(int index) {
@@ -620,7 +635,7 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
             if (pages[i] != null) pages[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
         }
         home.setVisibility(index < 0 ? View.VISIBLE : View.GONE);
-        home.running(index < 0 && wallpaperResumed && !screenBlank);
+        home.running(index < 0 && wallpaperResumed && !screenBlank && !hub.carBusy());
         updateWallpaperPlayback();
         /* v2.2.0：顶栏页面高亮 + 极简页浅底适配。 */
         updateTopbarTheme();
@@ -723,7 +738,11 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
         boolean measure = flightLog.isLogEnabled();
         long t0 = measure ? SystemClock.elapsedRealtime() : 0;
         home.refresh(fields);
-        if ((fields & UiUpdates.ROAD) != 0) applyNavDim();
+        if ((fields & UiUpdates.ROAD) != 0) {
+            applyNavDim();
+            if(current==PAGE_SETTINGS&&pages[PAGE_SETTINGS]!=null)
+                ((SettingsPage)pages[PAGE_SETTINGS]).refreshBrake(hub);
+        }
 
         if ((fields & UiUpdates.WEATHER) != 0 && current == PAGE_SETTINGS && pages[PAGE_SETTINGS] != null) {
             ((SettingsPage) pages[PAGE_SETTINGS]).setWeatherState(weatherStateText());
@@ -841,16 +860,20 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
         requestedWallpaper = key;
         dynamicWallpaper.setVideo(video);
         if (key.equals(shownWallpaper)) {
+            home.loadingWallpaper(null);
             wallpaperTask = null;
             return;
         }
+        home.loadingWallpaper(path.isEmpty() ? fallback.file : path);
         final android.content.Context app = getApplicationContext();
         wallpaperTask = new AsyncTask<Void, Void, Bitmap>() {
             private float scrim;
+            private String decodedName;
             @Override protected Bitmap doInBackground(Void... unused) {
                 if (isCancelled()) return null;
                 Bitmap picture = BuiltinWallpaper.fromFile(app, path);
                 if (isCancelled()) return null;
+                decodedName = picture == null ? fallback.file : path;
                 if (picture == null) picture = fallback.screen(app);
                 if (picture != null && !isCancelled()) {
                     double luminance = dynamic ? 0 : topBandV(picture) * CUSTOM_SCRIM;
@@ -864,18 +887,19 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
             @Override protected void onPostExecute(Bitmap picture) {
                 if (wallpaperTask != this) return;
                 wallpaperTask = null;
-                if (picture == null) { requestedWallpaper = null; return; }
+                if (picture == null) { requestedWallpaper = null; home.loadingWallpaper(null); return; }
                 shownWallpaper = key;
                 wallpaper.setCustom(picture);
                 wallpaper.setTopScrim(scrim);
-                home.wallpaper(picture, wallpaper);
+                home.wallpaper(picture, wallpaper, decodedName);
+                home.loadingWallpaper(null);
             }
         };
         wallpaperTask.execute();
     }
 
     private void updateWallpaperPlayback() {
-        if (dynamicWallpaper != null) dynamicWallpaper.setPlaybackAllowed(!screenBlank && wallpaperResumed
+        if (dynamicWallpaper != null) dynamicWallpaper.setPlaybackAllowed(!screenBlank && wallpaperResumed && !hub.carBusy()
                 && current < 0 && home != null && home.pageIndex() != 2);
     }
 
@@ -911,15 +935,18 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
      * 状态栏开关：切换 Wi-Fi / 蓝牙，并把这次用户操作写进飞行日志
      * （和 ConnectivityProvider 的状态变化行配对）。
      */
-    private boolean onConnToggle(int which, boolean on) {
+    private boolean onConnToggle(int which, boolean on, final Runnable rejected) {
         if (hub == null || hub.connectivity() == null) return false;
         if (which != StatusBar.TOGGLE_WIFI && which != StatusBar.TOGGLE_BLUETOOTH) return false;
         boolean wifi = which == StatusBar.TOGGLE_WIFI;
-        boolean ok;
-        try {
-            ok = wifi ? hub.connectivity().setWifi(on) : hub.connectivity().setBluetooth(on);
-        } catch (RuntimeException denied) { ok = false; }
-        String name = wifi ? "Wi-Fi" : "蓝牙";
+        final String name = wifi ? "Wi-Fi" : "蓝牙";
+        boolean ok = hub.connectivity().request(wifi, on, new Runnable() {
+            public void run() {
+                if (destroyed) return;
+                rejected.run();
+                if (wallpaperResumed && !screenBlank) toast("请在系统设置中切换" + name);
+            }
+        });
         hub.logPublic("CONN",name + (on?" 开启":" 关闭") + (ok?" 已请求":" 不可用"));
         if (!ok) toast("请在系统设置中切换" + name);
         return ok;
@@ -945,17 +972,22 @@ public class HomeActivity extends Activity implements UiUpdates.Listener {
         }
     }
 
-    /**
-     * 系统键：BACK 从内页回主页、MENU 打开设置。
-     *
-     * <p>放在 dispatchKeyEvent 而不是 onKeyDown：在事件**进入视图树之前**就拿到，
-     * 任何获得焦点的子 View（可点卡片、滚动容器、toast）先消费掉都不会漏。
-     *
-     * <p>v2.5.7：方控（方向盘按键）整体取消，这里不再转发 `hub.keys()`；
-     * 但 BACK / MENU 这两条**必须保留**，否则内页退不出去。
-     */
+    // Only claim a matching pair after dispatching an Android media press.
+    private int heldMediaKey;
     @Override
     public boolean dispatchKeyEvent(KeyEvent ev) {
+        if(RkPlatform.supported() && ev.getKeyCode()!=0){
+            if(heldMediaKey==ev.getKeyCode()){
+                if(ev.getAction()==KeyEvent.ACTION_UP){heldMediaKey=0;return true;}
+                if(ev.getRepeatCount()>0)return true;
+                heldMediaKey=0;
+            }
+            if(ev.getAction()==KeyEvent.ACTION_DOWN && ev.getRepeatCount()==0
+                    && wallpaperResumed && !screenBlank && hasWindowFocus()
+                    && hub.androidMediaKey(ev.getKeyCode())){
+                heldMediaKey=ev.getKeyCode();return true;
+            }
+        }
         if (screenBlank && (ev.getKeyCode() == KeyEvent.KEYCODE_BACK || ev.getKeyCode() == KeyEvent.KEYCODE_MENU
                 || ev.getKeyCode() == KeyEvent.KEYCODE_ENTER || ev.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER)) {
             if (ev.getAction() == KeyEvent.ACTION_UP) setScreenBlank(false);

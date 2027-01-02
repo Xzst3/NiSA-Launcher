@@ -65,7 +65,9 @@ public final class TrackProgressTest {
         check(TrackProgress.trackPosition(709,192001,192000)==-1,"foreign position");
         check(TrackProgress.trackPosition(1004,71,192000)==71000,"other builds use seconds");
         check(TrackProgress.seconds(4)==4000,"TPOS seconds");
-        check(TrackProgress.pausedPosition(4284,4000)==4284,"preserve fractional pause");
+        check(TrackProgress.syncedPosition(4284,4000)==4284,"preserve fractional pause");
+        check(TrackProgress.syncedPosition(4999,5000)==5000,"advance to new second");
+        check(TrackProgress.syncedPosition(72341,15000)==15000,"honor backward seek");
         p.clear();
         p.initialTrack(1000);
         check(p.restore709(1,1000,4284)&&p.status(6000)&&!p.discardStoppedRestore(6000),"709 stop after track");
@@ -74,6 +76,16 @@ public final class TrackProgressTest {
         check(p.restore709(5,1000,4284),"709 stop before track");
         p.changed(6,7000,false);
         check(!p.restore709(7,7000,4284)&&!p.position(8,0,4000),"709 paused skip rejects previous metadata");
+        p.clear();
+        long wall=100000000;
+        p.initialTrack(wall);
+        check(p.status(wall+1000)&&p.position(100,wall+1000,82000),"before clock correction");
+        check(p.acceptsTime(wall-1000,wall+1500)&&p.stale(wall-1000),"ordinary late event still stale");
+        wall-=3600000;
+        check(p.acceptsTime(wall,wall)&&!p.stale(wall)&&p.status(wall)
+                &&p.position(500,wall,83000),"GPS corrects an hour ahead while playing");
+        check(!p.acceptsTime(wall+3600000,wall),"drop old clock replay");
+        check(p.acceptsTime(0,wall)&&p.position(550,0,83000),"legacy events after clock correction");
         check(TrackProgress.seconds(Long.MAX_VALUE) == 2147483647000L, "bounded seconds");
         check(TrackProgress.seconds(-1) == -1 && TrackProgress.seconds(120) == 120000, "position units");
     }

@@ -16,6 +16,13 @@ final class RhythmHold {
         if(ms>=TOTAL_MS){reset();return TOTAL_MS;}
         return (int)ms;
     }
+    // One callback at a time. During the steady five-second hold, wake
+    // only at the start of the fade, independent of other views repainting.
+    static int nextDelay(int elapsed){
+        if(elapsed<SETTLE_MS)return Math.min(33,SETTLE_MS-elapsed);
+        if(elapsed<HOLD_MS)return HOLD_MS-elapsed;
+        return Math.max(0,Math.min(33,TOTAL_MS-elapsed));
+    }
     static float scale(int ms){
         float f=Math.max(0,1-ms/(float)SETTLE_MS);
         return f*f;

@@ -11,7 +11,8 @@ import java.lang.ref.WeakReference;
 
 /** The packaged wallpaper supplies the day, night and independent cover pickers. */
 public enum BuiltinWallpaper {
-    LOL("lol.jpg", "LOL · 动漫人物");
+    // Keep the stored asset key so existing day, night and cover selections survive upgrades.
+    LOL("lol.jpg", "金克丝");
 
     public final String file;
     public final String label;

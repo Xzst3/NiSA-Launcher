@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
+import android.os.AsyncTask;
 import android.os.Handler;
 import android.os.SystemClock;
 
@@ -42,12 +43,19 @@ public final class WeatherProvider {
     private long failedAt, locatedAt;
     private Place place;
     private Done callback;
+    private AsyncTask<Void,Void,Boolean> probe;
+    private boolean forcePending;
 
     private final Runnable due = new Runnable() {
         public void run() { check(false); }
     };
     private final BroadcastReceiver network = new BroadcastReceiver() {
-        public void onReceive(Context context, Intent intent) { check(false); }
+        public void onReceive(Context context, Intent intent) {
+            if (!active) return;
+            // Old Wi-Fi stacks send several broadcasts per transition.
+            main.removeCallbacks(due);
+            main.postDelayed(due, 250);
+        }
     };
 
     public WeatherProvider(Context context, DataHub hub, Handler main) {
@@ -62,7 +70,6 @@ public final class WeatherProvider {
     public void start() {
         if (started) return;
         started = true;
-        weather.online = connected();
         restore();
     }
 
@@ -77,6 +84,8 @@ public final class WeatherProvider {
             check(false);
         } else {
             callback = null;
+            forcePending = false;
+            if (probe != null) { probe.cancel(false); probe = null; }
             main.removeCallbacks(due);
             if (registered) {
                 try { app.unregisterReceiver(network); } catch (IllegalArgumentException ignored) { }
@@ -93,7 +102,7 @@ public final class WeatherProvider {
     }
 
     public void refreshNow(Done done) {
-        if (!active || weather.loading) {
+        if (!active || weather.loading || callback != null) {
             if (done != null) done.onDone(false, active ? "正在获取天气…" : "天气服务未启动");
             return;
         }
@@ -130,9 +139,33 @@ public final class WeatherProvider {
     private void check(boolean force) {
         if (!active) return;
         main.removeCallbacks(due);
-        boolean wasOnline = weather.online;
-        weather.online = connected();
-        if (wasOnline != weather.online) hub.notifyWeatherPublic();
+        // getActiveNetworkInfo() is a Binder call. Never wait for it while
+        // inflating the desktop or resuming from the navigation app.
+        forcePending |= force;
+        if (probe != null) return;
+        probe = new AsyncTask<Void,Void,Boolean>() {
+            protected Boolean doInBackground(Void... unused) { return connected(); }
+            protected void onPostExecute(Boolean online) {
+                if (probe != this || !active) return;
+                probe = null;
+                boolean forced = forcePending;
+                forcePending = false;
+                schedule(online, forced);
+            }
+        };
+        try { probe.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR); }
+        catch (java.util.concurrent.RejectedExecutionException busy) {
+            probe = null;
+            main.postDelayed(due, 1500);
+        }
+    }
+
+    private void schedule(boolean online, boolean force) {
+        boolean changed = !weather.networkKnown || weather.online != online;
+        boolean reconnected = !weather.online && online;
+        weather.online = online;
+        weather.networkKnown = true;
+        if (changed) hub.notifyWeatherPublic();
         if (weather.loading) return;
         if (!weather.online) {
             finishCallback(false, "当前没有网络");
@@ -140,7 +173,7 @@ public final class WeatherProvider {
             return;
         }
         long wait = WeatherRules.remaining(weather.ageMs(), failures,
-                SystemClock.elapsedRealtime() - failedAt, !wasOnline);
+                SystemClock.elapsedRealtime() - failedAt, reconnected);
         if (!force && wait > 0) {
             main.postDelayed(due, wait);
             return;
@@ -205,7 +238,7 @@ public final class WeatherProvider {
             finishCallback(false, result.error);
         }
         hub.notifyWeatherPublic();
-        check(false);
+        if (active && probe == null) check(false);
     }
 
     // Query the network's approximate location, never the car's GPS or navigation coordinates.

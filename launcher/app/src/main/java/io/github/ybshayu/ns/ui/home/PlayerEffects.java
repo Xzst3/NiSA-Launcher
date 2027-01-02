@@ -6,9 +6,18 @@ import android.graphics.*;
 final class PlayerEffects {
     private final StarField stars=new StarField();
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG);
-    private final Path trace=new Path();
+    private final Path[] traces=new Path[CoverRhythm.LAYERS];
     private final Paint line=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG);
-    private float traceWidth;
+    private CoverRhythm rhythm;
+    private long preparedAt=-1;
+    private float traceWidth,amplitude;
+    void prepareWave(float[] frame,long time){
+        if(time==preparedAt)return;
+        if(rhythm==null)rhythm=new CoverRhythm();
+        rhythm.prepare(frame,time);
+        preparedAt=time;
+        amplitude=-1;
+    }
     private void dot(Canvas c,float x,float y,float radius,float outer,int i,int alpha){
         p.setColor(i%3==0?0xffffdfad:i%3==1?0xffb5e8ff:0xfffff9f4);
         if(outer>radius){
@@ -52,10 +61,11 @@ final class PlayerEffects {
     }
     // KitKat can rasterize a path before applying canvas scale. Construct it at the
     // player's full width and amplitude so the GPU never enlarges the small cover trace.
-    void drawWave(Canvas c,ListeningLayout box,CoverRhythm rhythm,float scale,float alpha){
-        if(box.w<=0)return;
-        if(traceWidth!=box.w){
-            traceWidth=box.w;
+    void drawWave(Canvas c,float width,float unit,float scale,float alpha){
+        if(width<=0||rhythm==null)return;
+        if(traceWidth!=width){
+            traceWidth=width;
+            amplitude=-1;
             line.setStyle(Paint.Style.STROKE);
             line.setStrokeJoin(Paint.Join.ROUND);
             line.setShader(new LinearGradient(0,0,traceWidth,0,
@@ -63,22 +73,28 @@ final class PlayerEffects {
                     null,Shader.TileMode.CLAMP));
         }
         if(scale==0){
-            line.setStrokeWidth(2.4f*1.6f*box.size);
+            line.setStrokeWidth(2.4f*unit);
             line.setAlpha(Math.round(232*alpha));
             c.drawLine(0,0,traceWidth,0,line);
             return;
         }
-        float unit=1.6f*box.size;
-        // Original eight traces. Only the horizontal samples follow the available track width.
+        // Parent views may draw several times per FFT sample. Keep the
+        // eight paths intact until the sample, layout or settling scale changes.
+        boolean rebuild=amplitude!=unit*scale;
+        amplitude=unit*scale;
         for(int layer=0;layer<CoverRhythm.LAYERS;layer++){
             boolean outer=layer==0||layer==CoverRhythm.LAYERS-1;
             line.setStrokeWidth((outer?2.2f:1f)*unit);
             line.setAlpha(layer==0?245:outer?204:26+3*Math.abs(7-2*layer));
-            trace.rewind();trace.moveTo(0,0);
-            for(int i=1;i<=CoverRhythm.STEPS;i++){
-                trace.lineTo(traceWidth*i/CoverRhythm.STEPS,unit*scale*rhythm.offset(layer,i));
+            if(rebuild){
+                Path trace=traces[layer];
+                if(trace==null)traces[layer]=trace=new Path();
+                trace.rewind();trace.moveTo(0,0);
+                for(int i=1;i<=CoverRhythm.STEPS;i++){
+                    trace.lineTo(traceWidth*i/CoverRhythm.STEPS,amplitude*rhythm.offset(layer,i));
+                }
             }
-            c.drawPath(trace,line);
+            c.drawPath(traces[layer],line);
         }
     }
     private static float sample(float[] levels,float u){

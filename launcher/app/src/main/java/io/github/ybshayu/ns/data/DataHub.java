@@ -74,7 +74,7 @@ public final class DataHub implements VehicleAdapter.Listener {
         public long updatedMs;
     }
 
-    /** Shared by Poweramp and a future native player. Timestamps are elapsed milliseconds. */
+    /** Shared by Poweramp and the head unit. Timestamps are elapsed milliseconds. */
     public static final class Music {
         public String title = "", artist = "", album = "";
         public android.graphics.Bitmap artwork;
@@ -112,7 +112,7 @@ public final class DataHub implements VehicleAdapter.Listener {
         public String reportTime = "";    // 接口给的数据时间
         public long updatedMs;            // 本地取到的时刻（开机计时）
         public long fetchedAtMs;          // 本地取到的时刻（墙钟，跨重启判过期）
-        public boolean online;
+        public boolean online, networkKnown;
         public boolean loading;
         public String failMsg = "";
 
@@ -174,9 +174,93 @@ public final class DataHub implements VehicleAdapter.Listener {
     public final CarPos carPos = new CarPos();
     private final Music idle = new Music();
     private Music vehicleTrack;
+    private int lastMusicSource=-1;
     private VendorAudio audio;
     private VehicleAdapter adapter;
     private VehicleAdapter.State vehicle;
+    private String outside="";
+    private final RkSignals.Presses presses=new RkSignals.Presses();
+    private final BrakeSignal brake=new BrakeSignal();
+    private String lastKey="";
+    private long lastKeyAt;
+    private CarListener carListener;
+    public interface CarListener { void onCarAvailabilityChanged(); }
+    public void observeCar(CarListener l){
+        carListener=l;
+        if(l!=null&&adapter!=null)adapter.refresh();
+    }
+    public void unobserveCar(CarListener l){if(carListener==l)carListener=null;}
+    private RkSignals car(){return vehicle==null?null:vehicle.rk;}
+    public boolean carBusy(){return car()!=null&&car().busy();}
+    public String outsideTemperature(){return outside;}
+    public boolean carBluetooth(){
+        return car()!=null&&car().bt>=0?car().bt==2:conn.bluetooth||conn.phoneConnected;
+    }
+    public String bluetoothStatus(){
+        RkSignals r=car();
+        if(r==null||r.bt<0)return "打开原车蓝牙";
+        return r.call?"通话中":r.streaming?"播放中":r.bt==2?"已连接":r.bt==1?"未连接":"未开启";
+    }
+    public String carSource(){return car()==null?"未连接":car().sourceLabel();}
+    public boolean localSource(){return car()!=null&&car().source==RkSignals.LOCAL;}
+    public boolean useLocalSource(){
+        if(adapter==null||car()==null||!car().allowSourceChange())return false;
+        if(!localSource())adapter.localSource();
+        return true;
+    }
+    public String powerStatus(){
+        RkSignals r=car();
+        if(r==null)return "—";
+        return "ACC "+switchName(r.acc)+"   电源 "+switchName(r.power);
+    }
+    private static String switchName(int state){return state==1?"开":state==0?"关":"—";}
+    public String steeringStatus(){return car()==null?"—":car().steeringLabel();}
+    public String soundStatus(){
+        RkSignals r=car();
+        if(r==null)return "—";
+        return (r.mute==1?"已静音":r.volume<0?"—":r.volume+" / 40")+(r.gpsSound==1?" · 导航播报":"");
+    }
+    public String brakeStatus(){return brake.status();}
+    public int brakeLevel(){return brake.level();}
+    public int brakeMode(){return brake.mode();}
+    public void setBrakeMode(int pressedValue){
+        brake.configure(pressedValue);
+        musicPrefs.edit().putInt("rk.brake.pressed",brake.mode()).apply();
+        notifyCar();
+    }
+    public boolean carTrack(){return now==vehicleTrack&&vehicleTrack!=null;}
+    public boolean radioSelected(){return carTrack()&&car()!=null&&car().source==RkSignals.RADIO;}
+    public String activeCarPackage(){return carTrack()&&audio!=null?audio.packageName():"";}
+    public boolean wheelEnabled(){return musicPrefs.getBoolean("rk.wheel",true);}
+    public void setWheelEnabled(boolean on){musicPrefs.edit().putBoolean("rk.wheel",on).apply();}
+    public String wheelStatus(){
+        if(!wheelEnabled())return "已关闭";
+        if(!lastKey.isEmpty()&&SystemClock.elapsedRealtime()-lastKeyAt<8000)return lastKey;
+        if(car()==null)return "等待原车服务";
+        if(!localSource())return "请切到本机音源";
+        if(!car().allowKeys())return "原车优先";
+        return powerampSelected()?"等待按键":"等待 Poweramp";
+    }
+    @Override public void onOutdoorTemperature(String value){
+        if(!started||outside.equals(value))return;
+        outside=value;notifyCar();
+    }
+    @Override public void onVehicleKey(int key){handleMediaKey(key);}
+    public boolean androidMediaKey(int code){
+        return handleMediaKey(RkSignals.androidKey(code));
+    }
+    private boolean handleMediaKey(int key){
+        if(key==0||car()==null||!car().allowKeys()||!updates.active()||!wheelEnabled()
+                ||!powerampSelected()||!poweramp.available())return false;
+        long time=SystemClock.elapsedRealtime();
+        if(!presses.take(key,time))return true;
+        lastKey=key==RkSignals.NEXT?"下一首":key==RkSignals.PREV?"上一首":"播放 / 暂停";
+        lastKeyAt=time;
+        if(key==RkSignals.NEXT)musicNext(false);
+        else if(key==RkSignals.PREV)musicPrev(false);
+        else musicPlayPause(false);
+        return true;
+    }
     public Music now=idle;
     public final SpeedTrend motion = new SpeedTrend();
     private final GpsSpeed gps=new GpsSpeed(this);
@@ -211,16 +295,21 @@ public final class DataHub implements VehicleAdapter.Listener {
         }
     }
     public boolean powerampSelected(){return now==poweramp.slot;}
+    public String powerampStatus(){
+        return poweramp.reception()+(powerampSelected()?" · 已显示":carTrack()?" · 显示原车":"");
+    }
     public PlaybackModes playbackModes(){
         return powerampSelected()&&poweramp.modes.known()?poweramp.modes:null;
     }
     public boolean cyclePlaybackMode(boolean shuffle){
-        return powerampSelected()&&poweramp.cycleMode(shuffle);
+        return !carBusy()&&powerampSelected()&&poweramp.cycleMode(shuffle);
     }
     private void chooseMusic(){
         Music other=vehicleTrack==null?idle:vehicleTrack;
-        boolean local=poweramp.available() && (poweramp.slot.playing ||
-                (!other.playing&&(now==poweramp.slot||!other.hasData())));
+        int source=car()==null?-1:car().source;
+        boolean local=RkSignals.preferPoweramp(poweramp.available(),poweramp.slot.playing,
+                other.hasData(),other.playing,powerampSelected()&&lastMusicSource==source);
+        lastMusicSource=source;
         now=local?poweramp.slot:other;
         rememberPlayer(now);
     }
@@ -228,6 +317,7 @@ public final class DataHub implements VehicleAdapter.Listener {
     private DataHub(Context c) {
         ctx = c.getApplicationContext();
         musicPrefs=ctx.getSharedPreferences("cockpit",Context.MODE_PRIVATE);
+        brake.configure(musicPrefs.getInt("rk.brake.pressed",-1));
         lastPlayer=musicPrefs.getString(MusicTarget.LAST,"");
         poweramp=new PowerampClient(ctx,this);
         prefs = new Prefs(ctx);
@@ -257,7 +347,7 @@ public final class DataHub implements VehicleAdapter.Listener {
         if(!started)return;
         started=false;
         if(adapter!=null)adapter.stop();
-        adapter=null;
+        adapter=null;outside="";carListener=null;
         onVehicleState(null);
         gps.stop();
         poweramp.stop();
@@ -278,12 +368,16 @@ public final class DataHub implements VehicleAdapter.Listener {
 
     @Override public void onVehicleState(VehicleAdapter.State state){
         if(state!=null&&(!started||adapter==null))return;
+        boolean busy=carBusy();
         vehicle=state;
+        RkSignals signals=car();
+        brake.observe(signals==null||signals.asleep()?-1:signals.brake);
         if(state==null){
             motion.disconnected();
             onVehicleAudio(null,null);
         }
-        notifyCar();
+        if(busy!=carBusy()&&carListener!=null)carListener.onCarAvailabilityChanged();
+        notifyCar();notifyConn();
     }
     @Override public void onVehicleSpeed(float kmh,long when){
         long now=SystemClock.elapsedRealtime();
@@ -316,7 +410,7 @@ public final class DataHub implements VehicleAdapter.Listener {
     }
 
     public boolean canSeek(){
-        return now.durationMs>0 && (powerampSelected()||audio!=null&&audio.canSeek());
+        return !carBusy()&&now.durationMs>0 && (powerampSelected()||audio!=null&&audio.canSeek());
     }
     public void seekTo(long posMs){
         if(!canSeek())return;
@@ -324,15 +418,23 @@ public final class DataHub implements VehicleAdapter.Listener {
         if(powerampSelected())poweramp.command(PowerampClient.SEEK,position);
         else audio.command(VendorAudio.Action.SEEK,position);
     }
-    public void musicPrev(){command(PowerampClient.PREVIOUS,VendorAudio.Action.PREVIOUS);}
-    public void musicNext(){command(PowerampClient.NEXT,VendorAudio.Action.NEXT);}
-    public void musicPlayPause(){
-        if(now.playing)command(PowerampClient.PAUSE,VendorAudio.Action.PAUSE);
-        else command(PowerampClient.PLAY,VendorAudio.Action.PLAY);
+    public void musicPrev(boolean fallback){command(PowerampClient.PREVIOUS,VendorAudio.Action.PREVIOUS,fallback);}
+    public void musicNext(boolean fallback){command(PowerampClient.NEXT,VendorAudio.Action.NEXT,fallback);}
+    public void musicPlayPause(boolean fallback){
+        if(radioSelected())return;
+        if(now.playing)command(PowerampClient.PAUSE,VendorAudio.Action.PAUSE,fallback);
+        else command(PowerampClient.PLAY,VendorAudio.Action.PLAY,fallback);
     }
-    private void command(int local,VendorAudio.Action nativeAction){
+    private void command(int local,VendorAudio.Action nativeAction,boolean fallback){
+        if(carBusy())return;
         if(powerampSelected())poweramp.command(local,0);
         else if(audio!=null)audio.command(nativeAction,0);
+        // Only a touch on an empty card whose shortcut resolves to installed Poweramp.
+        // Without a reported state let Poweramp decide play vs pause. Never auto-retry.
+        else if(now==idle&&fallback){
+            if(!poweramp.command(local==PowerampClient.PLAY?PowerampClient.TOGGLE:local,0))
+                android.widget.Toast.makeText(ctx,"暂时无法控制 Poweramp",android.widget.Toast.LENGTH_SHORT).show();
+        }
     }
 
     // Reuse the foreground UI tick. Poweramp rate-limits liveness checks itself.

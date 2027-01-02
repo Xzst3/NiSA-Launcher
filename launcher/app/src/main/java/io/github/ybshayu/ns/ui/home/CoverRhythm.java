@@ -21,9 +21,10 @@ final class CoverRhythm {
     private static final class Wave {
         final float[] sinX=new float[STEPS],cosX=new float[STEPS];
         final float[] sinT=new float[LAYERS],cosT=new float[LAYERS];
-        final double shift;
+        final double sinStep,cosStep;
         Wave(double cycles,double spread){
-            shift=spread/(LAYERS-1);
+            sinStep=Math.sin(spread/(LAYERS-1));
+            cosStep=Math.cos(spread/(LAYERS-1));
             for(int i=1;i<STEPS;i++){
                 double x=2*Math.PI*i*cycles/STEPS;
                 sinX[i]=(float)Math.sin(x);
@@ -31,10 +32,14 @@ final class CoverRhythm {
             }
         }
         void phase(double t){
+            // Each trace is one constant rotation away from its neighbour.
+            double s=Math.sin(t),c=Math.cos(t);
             for(int layer=0;layer<LAYERS;layer++){
-                double a=t+shift*layer;
-                sinT[layer]=(float)Math.sin(a);
-                cosT[layer]=(float)Math.cos(a);
+                sinT[layer]=(float)s;
+                cosT[layer]=(float)c;
+                double next=s*cosStep+c*sinStep;
+                c=c*cosStep-s*sinStep;
+                s=next;
             }
         }
         float at(int layer,int i){

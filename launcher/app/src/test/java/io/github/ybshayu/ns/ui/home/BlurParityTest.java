@@ -30,6 +30,13 @@ public final class BlurParityTest {
     public static void main(String[] args){
         Random r=new Random(76319);
         int count=0;
+        for(int radius:new int[]{1,2,5,6,9,12,90,91}){
+            int[] edges={0,0xffffff,0xff0000,0xffff,0x7f8081,0xffffff};
+            int[] pixels=edges.clone();
+            BoxBlur.apply(pixels,3,2,radius);
+            if(!Arrays.equals(pixels,reference(edges,3,2,radius)))
+                throw new AssertionError("edge replication at "+radius);
+        }
         for(int[] wh:new int[][]{{1,1},{3,2},{1,35},{27,1},{84,48},{320,180},{320,192},{320,120}}){
             int w=wh[0], h=wh[1];
             int[] image=new int[w*h];

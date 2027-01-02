@@ -4,7 +4,7 @@ package io.github.ybshayu.ns.ui.home;
 final class ListeningLayout {
     static final int NONE=0, BACK=1, ALBUM=2, WAVE=3, SEEK=4, PREV=5, PLAY=6, NEXT=7, STYLE=8;
     static final int TOGGLE_TOOLS=9;
-    boolean toolsVisible=true;
+    boolean toolsVisible;
     static final int REPEAT=10, SHUFFLE=11;
     static boolean modeKey(int key){return key==REPEAT||key==SHUFFLE;}
     static final int SIMPLE=0, DESKTOP=1, STARS=2;

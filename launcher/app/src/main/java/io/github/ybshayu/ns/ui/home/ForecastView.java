@@ -68,11 +68,11 @@ final class ForecastView extends FrameLayout {
                 .putBoolean("weatherOffer",choice==WeatherChoice.OFFER).apply();
     }
     void selectWeather(boolean selected){
-        save(selected?WeatherChoice.WEATHER.connected(w.online):WeatherChoice.CALENDAR);
+        save(selected?WeatherChoice.WEATHER.network(w.networkKnown,w.online):WeatherChoice.CALENDAR);
         refresh();
     }
     void refresh(){
-        save(choice.connected(w.online));
+        save(choice.network(w.networkKnown,w.online));
         boolean available=w.usable();
         boolean prompt=choice.showsOffer(w.online,available);
         offer.setVisibility(prompt?VISIBLE:GONE);

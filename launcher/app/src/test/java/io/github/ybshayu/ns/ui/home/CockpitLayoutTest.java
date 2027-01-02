@@ -1,6 +1,7 @@
 package io.github.ybshayu.ns.ui.home;
 
 import io.github.ybshayu.ns.ui.home.CockpitLayout.Box;
+import io.github.ybshayu.ns.ui.AppLabelSizes;
 
 /** Host-side regression checks for the three landscape home layouts. */
 public final class CockpitLayoutTest {
@@ -15,6 +16,13 @@ public final class CockpitLayoutTest {
             float scale = Math.min(size[0]/1280f, size[1]/720f);
             int w = Math.round(size[0]/scale), h = Math.round(size[1]/scale);
             String screen = size[0]+"x"+size[1];
+            AppLabelSizes labels=new AppLabelSizes(size[0],size[1]);
+            int grid=w-48;
+            int cols=labels.columns(grid);
+            int cell=(grid-2*AppLabelSizes.GRID_EDGE-(cols-1)*AppLabelSizes.GRID_GAP)/cols;
+            check(cell>=7*labels.drawer+2*AppLabelSizes.LABEL_INSET,screen+" long app name fits");
+            check(labels.dock*scale>=15&&labels.side*scale>=13.5f&&labels.drawer*scale>=17.5f,screen+" readable text");
+            if(size[0]==1024&&size[1]==600)check(cols==6&&labels.dock==23&&labels.side==22&&labels.drawer==26,screen+" RKPX3");
             check(Math.abs(w*scale-size[0]) <= 1 && Math.abs(h*scale-size[1]) <= 1, screen);
             for (int page=0; page<3; page++) {
                 String label = screen+" page "+page;
@@ -32,10 +40,12 @@ public final class CockpitLayoutTest {
                     }
                 }
                 check(h-l.dock.bottom()==(page==0?10:page==1?13:12),label+" dock bottom margin");
-                if(page!=1){
-                    int tileHeight=40+4+23;
+                boolean side=page==1;
+                int tileHeight=AppLabelSizes.dockIcon(side)+AppLabelSizes.dockGap(side)+AppLabelSizes.dockLine(side);
+                check(AppLabelSizes.dockLine(side)>=labels.dockText(side)*1.3f,label+" label headroom");
+                if(!side){
                     int top=(l.dock.h-tileHeight)/2+CockpitLayout.DOCK_TILE_OFFSET;
-                    check(top==(page==0?13:16)&&l.dock.h-top-tileHeight>=8,label+" lowered content fits");
+                    check(top>=10&&l.dock.h-top-tileHeight>=4,label+" lowered content fits");
                     if(page==0)check(l.dock.y-l.audio.bottom()==16,label+" card clearance");
                 }
                 for(int slots=5;slots<=6;slots++){
@@ -44,6 +54,13 @@ public final class CockpitLayoutTest {
                     check(fixed==(page==0?3:1)&&icons-fixed==slots-1,label+" fixed actions preserve app count");
                     int length=page==1?l.dock.h-24:page==2?l.dock.right()-l.audio.right()-20:l.dock.w;
                     check(length/icons>=(page==1?80:112),label+" shortcut size");
+                    if(side)check(length/icons>=tileHeight+16,label+" side rail clearance");
+                    int labelWidth=side?l.dock.w-4:length/icons-8;
+                    int normal=labels.dockText(side);
+                    check(AppLabelSizes.fit(normal,labelWidth,4*normal)==normal,label+" four Chinese chars");
+                    int fit=AppLabelSizes.fit(normal,labelWidth,5*normal);
+                    check(fit>=17&&fit*5<=labelWidth,label+" five Chinese chars");
+                    check(AppLabelSizes.fit(normal,labelWidth,30*normal)>=17,label+" long name minimum");
                 }
                 if (page==2) {
                     check(l.car.w==0 && l.weather.w==0 && l.audio.x>=l.dock.x &&

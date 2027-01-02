@@ -19,6 +19,7 @@ import android.widget.TextView;
 
 import io.github.ybshayu.ns.data.DataHub;
 import io.github.ybshayu.ns.data.SpeedTrend;
+import io.github.ybshayu.ns.data.RkPlatform;
 import io.github.ybshayu.ns.data.Prefs;
 import io.github.ybshayu.ns.data.WeatherCities;
 import io.github.ybshayu.ns.diag.FlightLog;
@@ -43,8 +44,8 @@ public class SettingsPage extends Page {
         void toast(String msg);
     }
 
-    private static final int DIM = 0, LOCK = 1;
-    private final View[] switches = new View[2];
+    private static final int DIM = 0, LOCK = 1, WHEEL = 2;
+    private final View[] switches = new View[3];
     private TextView lockDesc;
 
     /* ---------- 色板（index 0 = 默认，用 v5 原色） ---------- */
@@ -76,7 +77,9 @@ public class SettingsPage extends Page {
     private View changelogOverlay;
     private PackageInfo version;
 
-    private TextView healthVehicle, healthSpeed, healthAmap, healthWeather, healthNet, healthGps, healthLog;
+    private TextView healthVehicle, healthSpeed, healthPlayer, healthAmap, healthWeather, healthNet, healthGps, healthLog;
+    private TextView healthSource,healthWheel,healthPower,healthSound,healthBt,healthTemp,healthSteer,healthBrake;
+    private TextView[] brakeChoices;
     private boolean amapInstalled;
     private final Runnable healthRefresh = new Runnable() {
         public void run() {
@@ -202,6 +205,17 @@ public class SettingsPage extends Page {
     private void systemSettings(Context c) {
         LinearLayout c3 = section(c, main, 1);
         c3.addView(panelTitle(c, "系统设置"), Ui.lpm(-1,48,0,8,0,0,4));
+        if(RkPlatform.supported()){
+            c3.addView(rowToggle(c,WHEEL,"方向盘控制 Poweramp","本机音源下，桌面响应切歌和播放键"));
+            setToggleState(switches[WHEEL],DataHub.get(c).wheelEnabled());
+            c3.addView(settingRow(c,"默认桌面",Ui.text(c,"在系统中选择 NiSA 作为主页",16,Palette.TX,false),null,
+                    new OnClickListener(){public void onClick(View v){
+                if(!RkPlatform.open(getContext(),new Intent("android.settings.HOME_SETTINGS"))){
+                    if(listener!=null)listener.toast("请按主页键，在桌面选择器中选 NiSA");
+                }
+            }}));
+            c3.addView(sys(c,"原车音效","打开原厂均衡器","android.car.settings.AUDIO_SETTINGS"));
+        }
         c3.addView(sys(c, "Wi-Fi", "查看可用网络", Settings.ACTION_WIFI_SETTINGS));
         c3.addView(sys(c, "蓝牙", "管理已配对设备", Settings.ACTION_BLUETOOTH_SETTINGS));
         c3.addView(sys(c, "显示", "调整亮度和背光", Settings.ACTION_DISPLAY_SETTINGS));
@@ -233,11 +247,62 @@ public class SettingsPage extends Page {
         cH.addView(panelTitle(c, "系统自检"));
         healthVehicle = healthRow(c, cH, "原车接口");
         healthSpeed = healthRow(c, cH, "车速来源");
+        healthPlayer = healthRow(c, cH, "Poweramp");
+        if(RkPlatform.supported()){
+            healthSource=healthRow(c,cH,"当前音源");
+            healthWheel=healthRow(c,cH,"方向盘按键");
+            healthBt=healthRow(c,cH,"原车蓝牙");
+            healthSound=healthRow(c,cH,"原车音量");
+            healthTemp=healthRow(c,cH,"车外温度");
+            healthSteer=healthRow(c,cH,"转向信号 · 原始值 / 满舵");
+            healthPower=healthRow(c,cH,"车机供电");
+            healthBrake=healthRow(c,cH,"刹车信号");
+            brakeSettings(c,cH);
+        }
         healthAmap = healthRow(c, cH, "高德导航");
         healthWeather = healthRow(c, cH, "天气");
         healthNet = healthRow(c, cH, "网络");
         healthGps = healthRow(c, cH, "系统 GPS");
         healthLog = healthRow(c, cH, "运行日志");
+    }
+
+    private void brakeSettings(Context c,LinearLayout parent){
+        final DataHub hub=DataHub.get(c);
+        parent.addView(Ui.text(c,"停车确认信号跟随踏板变化后，选择踩下时的值。无法确认请保留「按车速」。",
+                19,Palette.TX,false),Ui.lpm(-1,-2,0,0,0,0,10));
+        LinearLayout row=Ui.row(c);
+        String[] labels={"按车速","踩下为 0","踩下为 1"};
+        brakeChoices=new TextView[labels.length];
+        for(int i=0;i<labels.length;i++){
+            final int value=i-1;
+            TextView choice=Ui.text(c,labels[i],21,Palette.TX,true);
+            choice.setGravity(Gravity.CENTER);
+            choice.setOnClickListener(new OnClickListener(){
+                public void onClick(View v){
+                    if(hub.brakeMode()==value)return;
+                    hub.setBrakeMode(value);
+                    showBrakeMode(value);
+                    if(value>=0&&hub.brakeLevel()<0&&listener!=null)
+                        listener.toast("等待刹车信号变化，暂按车速显示");
+                }
+            });
+            brakeChoices[i]=choice;
+            row.addView(choice,Ui.lpm(0,54,1,i==0?0:12,0,0,0));
+        }
+        showBrakeMode(hub.brakeMode());
+        parent.addView(row,Ui.lpm(-1,-2,0,0,0,0,18));
+    }
+    private void showBrakeMode(int value){
+        for(int i=0;i<brakeChoices.length;i++){
+            boolean on=i-1==value;
+            TextView key=brakeChoices[i];
+            key.setSelected(on);
+            key.setTextColor(on?0xffffffff:Palette.pageTxt());
+            key.setBackground(Ui.glass(13,on?0xff286ad0:Palette.CHIP_BG,on?0:Palette.CHIP_BD));
+        }
+    }
+    public void refreshBrake(DataHub hub){
+        if(activeSection==3&&healthBrake!=null)Ui.setText(healthBrake,hub.brakeStatus());
     }
 
     private void logSettings(Context c) {
@@ -498,6 +563,8 @@ public class SettingsPage extends Page {
         if (which == DIM) {
             prefs.setNavDim(on);
             if (listener != null) listener.onNavDimChanged();
+        } else if(which==WHEEL){
+            DataHub.get(getContext()).setWheelEnabled(on);
         } else {
             prefs.setHomeLock(on);
             if (listener != null) listener.onHomeLockChanged();
@@ -850,7 +917,19 @@ public class SettingsPage extends Page {
         Context c = getContext();
         DataHub hub = DataHub.get(c);
         boolean connected = hub.vehicleConnected();
-        setHealth(healthVehicle, connected ? "已连接" : "待适配", connected ? Palette.GRN : Palette.TX2);
+        setHealth(healthVehicle, connected ? "RKPX3 · 已连接" : RkPlatform.supported()?"RKPX3 · 未连接":"通用模式",
+                connected ? Palette.GRN : Palette.TX2);
+        setHealth(healthPlayer,hub.powerampStatus(),Palette.TX);
+        if(healthSource!=null){
+            setHealth(healthSource,hub.carSource(),Palette.TX);
+            setHealth(healthWheel,hub.wheelStatus(),Palette.TX);
+            setHealth(healthBt,connected?hub.bluetoothStatus():"—",Palette.TX);
+            setHealth(healthSound,hub.soundStatus(),Palette.TX);
+            setHealth(healthTemp,hub.outsideTemperature().isEmpty()?"—":hub.outsideTemperature(),Palette.TX);
+            setHealth(healthSteer,hub.steeringStatus(),Palette.TX);
+            setHealth(healthBrake,hub.brakeStatus(),Palette.TX);
+            setHealth(healthPower,hub.powerStatus(),Palette.TX);
+        }
 
         String speedSource;
         switch (hub.motion.sourceAt(SystemClock.elapsedRealtime())) {
@@ -904,6 +983,10 @@ public class SettingsPage extends Page {
     private View sys(Context c, String key, String desc, final String action) {
         return settingRow(c, key, Ui.text(c, desc, 16, Palette.TX, false), null, new OnClickListener() {
             public void onClick(View v) {
+                if(Settings.ACTION_BLUETOOTH_SETTINGS.equals(action)){
+                    if(!RkPlatform.openBluetooth(getContext())&&listener!=null)listener.toast("本机没有蓝牙入口");
+                    return;
+                }
                 try {
                     getContext().startActivity(new Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 } catch (RuntimeException unavailable) {

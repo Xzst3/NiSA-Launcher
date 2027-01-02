@@ -17,6 +17,9 @@ public final class CardCalendarTest {
         check(choice==WeatherChoice.CALENDAR);
         check(!choice.connected(true).showsOffer(true,true));
         check(!choice.connected(false).connected(true).showsWeather(true,true));
+        check(WeatherChoice.WEATHER.network(false,false)==WeatherChoice.WEATHER);
+        check(WeatherChoice.WEATHER.network(true,false)==WeatherChoice.OFFER);
+        check(WeatherChoice.OFFER.network(true,true)==WeatherChoice.OFFER);
         choice=WeatherChoice.WEATHER.connected(true);
         check(choice.showsWeather(true,true) && !choice.showsWeather(false,true));
         choice=choice.connected(false);

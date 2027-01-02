@@ -1,14 +1,22 @@
 package io.github.ybshayu.ns.ui.home;
 
 import android.content.Context;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.animation.Animation;
 import android.view.animation.ScaleAnimation;
+import android.widget.AbsListView;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -16,6 +24,7 @@ import java.util.List;
 
 import io.github.ybshayu.ns.data.AppRepo;
 import io.github.ybshayu.ns.data.Prefs;
+import io.github.ybshayu.ns.ui.AppLabelSizes;
 import io.github.ybshayu.ns.ui.IconPaths;
 import io.github.ybshayu.ns.ui.Palette;
 import io.github.ybshayu.ns.ui.Ui;
@@ -52,18 +61,20 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
 
     private final AppRepo repo;
     private final Prefs prefs;
+    private final AppLabelSizes sizes;
     private final LinearLayout grid;
     private final TextView title;
 
     private Listener listener;
-    /** 更换面板打开时记录的槽位，-1 = 未打开。 */
-    private int pickingSlot = -1;
+    private PickAdapter picker;
     private FrameLayout pickOverlay;
 
     public QuickPanel(Context c, AppRepo repo, Prefs prefs) {
         super(c);
         this.repo = repo;
         this.prefs = prefs;
+        DisplayMetrics display=c.getResources().getDisplayMetrics();
+        sizes=new AppLabelSizes(display.widthPixels,display.heightPixels);
 
         /* 全屏 scrim：可见时消费面板外的一切点击 = 点哪都是收起 */
         setBackgroundColor(0x6605070A);
@@ -80,15 +91,14 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
         box.setPadding(18, 14, 18, 12);
         box.setBackground(Ui.glass(22f, Palette.card(), Palette.CARD_BD));
 
-        title = Ui.text(c, "快捷应用", 15, Palette.TX, true);
+        title = Ui.text(c, "快捷应用", sizes.drawer-1, Palette.TX, true);
         title.setGravity(Gravity.CENTER);
-        title.setAlpha(0.75f);
+        title.setAlpha(0.94f);
         box.addView(title, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         grid = Ui.col(c);
-        box.addView(grid, new LinearLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        box.addView(grid, Ui.lpm(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,0,0,10,0,0));
 
         addView(box, Ui.flpm(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, 0, 0, 0));
@@ -105,7 +115,6 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
      * 仅用于把面板贴到对应侧（规范：显示在触发侧）。
      */
     public void show(int side) {
-        pickingSlot = -1;
         dismissPickOverlay();
         Ui.setText(title, "快捷应用");
         rebuild();
@@ -151,11 +160,16 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
 
     @Override public void onAppsChanged() {
         if (!isShowing()) return;
-        rebuild();
-        if (pickOverlay != null) buildPickList();
+        // The four shortcuts underneath are refreshed once when the picker closes.
+        if (picker != null) picker.reload();
+        else rebuild();
     }
 
     @Override public void onIconsChanged() {
+        if (picker != null) {
+            picker.refreshIcons();
+            return;
+        }
         java.util.Iterator<java.util.Map.Entry<ImageView,AppRepo.Entry>> it =
                 pendingIcons.entrySet().iterator();
         while (it.hasNext()) {
@@ -194,7 +208,7 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
                 int slot = row * 2 + colIdx;
                 String pkg = slot < quick.size() ? quick.get(slot) : "";
                 r.addView(tile(c, slot, pkg),
-                        Ui.lpm(TILE, TILE, 0, 0, colIdx == 0 ? 0 : GAP, 0, 0));
+                        Ui.lpm(TILE, TILE, 0, colIdx == 0 ? 0 : GAP, 0, 0, 0));
             }
             LinearLayout.LayoutParams lp = Ui.lpm(LayoutParams.MATCH_PARENT,
                     LayoutParams.WRAP_CONTENT, 0, 0, row == 0 ? 0 : GAP, 0, 0);
@@ -210,17 +224,17 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
         AppRepo.Entry e = findByPkg(pkg);
         if (e == null) {
             /* 空槽：虚位提示"长按设置" */
-            TextView empty = Ui.text(c, "+", 34, Palette.TX, false);
-            empty.setAlpha(0.35f);
+            TextView empty = Ui.text(c, "+", 44, Palette.TX, true);
+            empty.setAlpha(0.7f);
             empty.setGravity(Gravity.CENTER);
-            cell.addView(empty, Ui.flGravity(LayoutParams.MATCH_PARENT,
-                    LayoutParams.MATCH_PARENT, Gravity.CENTER));
-            TextView hint = Ui.text(c, "长按设置", 11, Palette.TX, false);
-            hint.setAlpha(0.4f);
+            cell.addView(empty, Ui.flpm(LayoutParams.MATCH_PARENT,
+                    LayoutParams.MATCH_PARENT, Gravity.CENTER,0,0,0,32));
+            TextView hint = Ui.text(c, "长按设置", sizes.side, Palette.TX, true);
+            hint.setAlpha(0.82f);
             hint.setGravity(Gravity.CENTER);
             cell.addView(hint, Ui.flpm(LayoutParams.MATCH_PARENT,
                     LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL,
-                    0, 0, 0, 10));
+                    0, 0, 0, 20));
         } else {
             LinearLayout col = Ui.col(c);
             col.setGravity(Gravity.CENTER);
@@ -229,10 +243,10 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
 
             FrameLayout iconWrap = Ui.frame(c);
             iconWrap.setBackground(Ui.glass(14f, 0x1FFFFFFF, 0x14FFFFFF));
-            bindIcon(iconWrap, e, 52);
-            col.addView(iconWrap, Ui.lp(64, 64));
+            bindIcon(iconWrap, e, 58);
+            col.addView(iconWrap, Ui.lp(70, 70));
 
-            TextView n = Ui.text(c, e.label, 13, Palette.TX, true);
+            TextView n = Ui.text(c, e.label, sizes.dock, Palette.TX, true);
             n.setSingleLine(true);
             n.setEllipsize(android.text.TextUtils.TruncateAt.END);
             n.setGravity(Gravity.CENTER);
@@ -280,10 +294,12 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
 
     /** 由 Activity 打开更换面板（规范第 1 项"长按更换"）。 */
     public void openPick(int slot) {
-        pickingSlot = slot;
-        Ui.setText(title, "更换 · 第 " + (slot + 1) + " 格");
+        if (slot < 0 || slot >= 4 || !isShowing()) return;
         dismissPickOverlay();
+        Ui.setText(title, "更换 · 第 " + (slot + 1) + " 格");
         Context c = getContext();
+        final PickAdapter adapter = new PickAdapter(c, slot);
+        picker = adapter;
 
         FrameLayout overlay = Ui.frame(c);
         overlay.setBackgroundColor(0xF205070A);
@@ -294,29 +310,21 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
 
         LinearLayout head = Ui.row(c);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(Ui.text(c, "选择应用（第 " + (slot + 1) + " 格）", 18, Palette.TX, true));
+        head.addView(Ui.text(c, "选择应用（第 " + (slot + 1) + " 格）", sizes.drawer+2, Palette.TX, true));
         head.addView(Ui.spacer(c));
-        TextView close = Ui.text(c, "取消", 14, Palette.TX, true);
+        TextView close = Ui.text(c, "取消", sizes.drawer-1, Palette.TX, true);
         close.setBackground(Ui.glass(14f, 0x22FFFFFF, 0x33FFFFFF));
-        close.setPadding(18, 8, 18, 8);
+        close.setGravity(Gravity.CENTER);
         close.setOnClickListener(new OnClickListener() {
             public void onClick(View v) {
-                closePick();
+                if (picker == adapter) closePick();
             }
         });
-        head.addView(close);
+        head.addView(close,Ui.lp(108,56));
         wrap.addView(head, Ui.lpm(LayoutParams.MATCH_PARENT,
-                LayoutParams.WRAP_CONTENT, 0, 0, 0, 14, 0));
+                LayoutParams.WRAP_CONTENT, 0, 0, 0, 0, 14));
 
-        LinearLayout list = Ui.col(c);
-        list.setTag("pickList");
-        buildPickListInto(list);
-        ScrollView sv = new ScrollView(c);
-        sv.setVerticalScrollBarEnabled(false);
-        sv.addView(list, new LinearLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        wrap.addView(sv, Ui.lpm(LayoutParams.MATCH_PARENT, 0, 1f, 0, 0, 0, 0));
-
+        wrap.addView(adapter.list, Ui.lpm(LayoutParams.MATCH_PARENT, 0, 1f, 0, 0, 0, 0));
         overlay.addView(wrap, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         addView(overlay, new FrameLayout.LayoutParams(
@@ -325,15 +333,87 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
         pickOverlay = overlay;
     }
 
-    private void buildPickListInto(LinearLayout list) {
-        list.removeAllViews();
-        Context c = getContext();
+    /** Hold the immutable app snapshot used by ListView until the next repository notification. */
+    private final class PickAdapter extends BaseAdapter implements AdapterView.OnItemClickListener, OnTouchListener {
+        private static final int APP = 0, CLEAR = 1, EMPTY = 2;
+        final ListView list;
+        final int slot, first;
+        final String selected;
+        private List<AppRepo.Entry> apps = repo.apps();
+        private boolean changedDuringTouch;
 
-        /* v1.0.2 补：用户可在选择器里**删除**该格已设的应用（原版只能替换不能清空）。
-         * 用户反馈：原清空行太矮太小不醒目、文字靠左。现在做成与下方应用行同高的
-         * 大按钮——图标+文字整体居中（gravity CENTER），行高对齐应用行（40 图标槽+20 内边距）。 */
-        String curPkg = slotPkg(pickingSlot);
-        if (curPkg != null && curPkg.length() > 0) {
+        PickAdapter(Context c, int slot) {
+            this.slot = slot;
+            selected = slotPkg(slot);
+            first = selected == null || selected.length() == 0 ? 0 : 1;
+            list = new ListView(c);
+            list.setVerticalScrollBarEnabled(false);
+            list.setOverScrollMode(OVER_SCROLL_NEVER);
+            list.setCacheColorHint(0);
+            list.setDivider(new ColorDrawable(0));
+            list.setDividerHeight(10);
+            list.setPadding(0, 0, 0, 10);
+            list.setOnTouchListener(this);
+            list.setOnItemClickListener(this);
+            list.setAdapter(this);
+        }
+
+        void reload() {
+            // If an app vanished between DOWN and UP, don't accept its replacement.
+            changedDuringTouch = true;
+            apps = repo.apps();
+            notifyDataSetChanged();
+        }
+        @Override public boolean onTouch(View v, MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) changedDuringTouch = false;
+            return false;
+        }
+        @Override public int getCount() { return first + Math.max(1, apps.size()); }
+        @Override public int getViewTypeCount() { return 3; }
+        @Override public int getItemViewType(int pos) {
+            return pos < first ? CLEAR : apps.isEmpty() ? EMPTY : APP;
+        }
+        @Override public boolean areAllItemsEnabled() { return false; }
+        @Override public boolean isEnabled(int pos) { return getItemViewType(pos) != EMPTY; }
+        @Override public long getItemId(int pos) { return pos; }
+        @Override public AppRepo.Entry getItem(int pos) {
+            return getItemViewType(pos) == APP ? apps.get(pos - first) : null;
+        }
+        @Override public View getView(int pos, View reused, ViewGroup parent) {
+            Context c = parent.getContext();
+            int type = getItemViewType(pos);
+            if (type == APP) {
+                PickRow row = reused instanceof PickRow ? (PickRow) reused : new PickRow(c);
+                row.bind(getItem(pos), selected);
+                return row;
+            }
+            if (reused != null) return reused;
+            if (type == CLEAR) return clearRow(c);
+            TextView empty = Ui.text(c, "没有可选的应用", sizes.drawer-1, Palette.TX, true);
+            empty.setAlpha(0.8f);
+            empty.setPadding(0, 24, 0, 0);
+            return empty;
+        }
+        void refreshIcons() {
+            for (int i = 0; i < list.getChildCount(); i++) {
+                View row = list.getChildAt(i);
+                if (row instanceof PickRow) ((PickRow) row).loadIcon();
+            }
+        }
+        @Override public void onItemClick(AdapterView<?> parent, View row, int pos, long id) {
+            if (picker != this || parent != list || apps != repo.apps()
+                    || pos < 0 || pos >= getCount() || !isEnabled(pos)
+                    || (changedDuringTouch && list.isInTouchMode())) return;
+            AppRepo.Entry app = getItem(pos);
+            if (app != null && (!(row instanceof PickRow) || ((PickRow) row).entry != app)) return;
+            if (prefs != null) {
+                ArrayList<String> quick = prefs.getQuickApps();
+                quick.set(slot, app == null ? "" : app.pkg);
+                prefs.setQuickApps(quick);
+            }
+            closePick();
+        }
+        private View clearRow(Context c) {
             LinearLayout rm = Ui.row(c);
             rm.setGravity(Gravity.CENTER);
             rm.setPadding(14, 0, 14, 0);
@@ -342,84 +422,63 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
             LinearLayout inner = Ui.row(c);
             inner.setGravity(Gravity.CENTER_VERTICAL);
             inner.addView(Ui.icon(c, IconPaths.TRASH, 26, 0xFFFF9A90), Ui.lp(28, 28));
-            TextView rmTxt = Ui.text(c, "清空第 " + (pickingSlot + 1) + " 格（删除快捷应用）",
-                    16, 0xFFFF9A90, true);
+            TextView rmTxt = Ui.text(c, "移除第 " + (slot + 1) + " 格快捷方式",
+                    sizes.drawer-1, 0xFFFF9A90, true);
             inner.addView(rmTxt, Ui.lpm(LayoutParams.WRAP_CONTENT,
                     LayoutParams.WRAP_CONTENT, 0, 12, 0, 0, 0));
             rm.addView(inner, Ui.lpm(LayoutParams.WRAP_CONTENT,
                     LayoutParams.WRAP_CONTENT, 0, 0, 0, 0, 0));
 
-            rm.setOnClickListener(new OnClickListener() {
-                public void onClick(View v) {
-                    if (prefs != null) {
-                        ArrayList<String> quick = prefs.getQuickApps();
-                        while (quick.size() < 4) quick.add("");
-                        quick.set(pickingSlot, "");
-                        prefs.setQuickApps(quick);
-                    }
-                    closePick();
-                    rebuild();
-                }
-            });
-            /* 固定 60 设计px 行高 = 与应用行（图标 40 + 上下 padding 20）同高，
-             * 不再依赖 setMinimumHeight 在 WRAP_CONTENT 行上的不可靠表现。 */
-            list.addView(rm, Ui.lpm(LayoutParams.MATCH_PARENT, 60, 0, 0, 0, 14, 10));
-        }
-
-        List<AppRepo.Entry> all = repo.apps();
-        if (all.isEmpty()) {
-            TextView empty = Ui.text(c, "没有可选的应用", 14, Palette.TX, false);
-            empty.setAlpha(0.5f);
-            list.addView(empty, Ui.lpm(LayoutParams.MATCH_PARENT,
-                    LayoutParams.WRAP_CONTENT, 0, 0, 24, 0, 0));
-            return;
-        }
-        for (int i = 0; i < all.size(); i++) {
-            final AppRepo.Entry e = all.get(i);
-            LinearLayout row = Ui.row(c);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(14, 10, 14, 10);
-            row.setBackground(Ui.glass(12f, 0x14FFFFFF, 0x22FFFFFF));
-
-            FrameLayout iconWrap = Ui.frame(c);
-            bindIcon(iconWrap, e, 36);
-            row.addView(iconWrap, Ui.lp(40, 40));
-
-            TextView n = Ui.text(c, e.label, 15, Palette.TX, true);
-            n.setSingleLine(true);
-            n.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            row.addView(n, Ui.lpm(0, LayoutParams.WRAP_CONTENT, 1f, 12, 0, 0, 0));
-
-            if (e.pkg.equals(slotPkg(pickingSlot))) {
-                row.addView(Ui.icon(c, IconPaths.CHECK, 18, 0xFF2E6BF0), Ui.lp(20, 20));
-            }
-
-            row.setOnClickListener(new OnClickListener() {
-                public void onClick(View v) {
-                    if (prefs != null) {
-                        ArrayList<String> quick = prefs.getQuickApps();
-                        while (quick.size() < 4) quick.add("");
-                        quick.set(pickingSlot, e.pkg);
-                        prefs.setQuickApps(quick);
-                    }
-                    closePick();
-                    rebuild();
-                }
-            });
-            list.addView(row, Ui.lpm(LayoutParams.MATCH_PARENT,
-                    LayoutParams.WRAP_CONTENT, 0, 0, 0, 0, 10));
+            FrameLayout row = Ui.frame(c);
+            row.addView(rm, Ui.flGravity(LayoutParams.MATCH_PARENT, 70, Gravity.CENTER_VERTICAL));
+            return row;
         }
     }
 
-    /** 应用列表刷新时同步选择器内容（装/卸载、图标加载完）。 */
-    private void buildPickList() {
-        if (pickOverlay == null) return;
-        View list = pickOverlay.findViewWithTag("pickList");
-        if (list instanceof LinearLayout) buildPickListInto((LinearLayout) list);
+    private final class PickRow extends LinearLayout {
+        final ImageView icon;
+        final TextView name;
+        final View check;
+        final Drawable placeholder = Ui.glass(10f, 0x14FFFFFF, 0x22FFFFFF);
+        AppRepo.Entry entry;
+
+        PickRow(Context c) {
+            super(c);
+            setLayoutParams(new AbsListView.LayoutParams(LayoutParams.MATCH_PARENT, 70));
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(14, 10, 14, 10);
+            setBackground(Ui.glass(12f, 0x14FFFFFF, 0x22FFFFFF));
+            FrameLayout wrap = Ui.frame(c);
+            icon = new ImageView(c);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            wrap.addView(icon, Ui.flGravity(46, 46, Gravity.CENTER));
+            addView(wrap, Ui.lp(50, 50));
+            name = Ui.text(c, "", sizes.drawer-1, Palette.TX, true);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            addView(name, Ui.lpm(0, LayoutParams.WRAP_CONTENT, 1f, 12, 0, 0, 0));
+            check = Ui.icon(c, IconPaths.CHECK, 28, 0xFF2E6BF0);
+            addView(check, Ui.lp(28, 28));
+        }
+        void bind(AppRepo.Entry app, String selected) {
+            if (entry != app) {
+                entry = app;
+                Ui.setText(name, app.label);
+                check.setVisibility(app.pkg.equals(selected) ? VISIBLE : GONE);
+                icon.setImageDrawable(null);
+            }
+            loadIcon();
+        }
+        void loadIcon() {
+            if (icon.getDrawable() != null || entry == null) return;
+            Drawable drawable = repo.iconOf(entry);
+            icon.setImageDrawable(drawable);
+            icon.setBackground(drawable == null ? placeholder : null);
+        }
     }
 
     private void closePick() {
-        pickingSlot = -1;
         Ui.setText(title, "快捷应用");
         dismissPickOverlay();
         rebuild();
@@ -427,15 +486,8 @@ public class QuickPanel extends FrameLayout implements AppRepo.Listener {
 
     private void dismissPickOverlay() {
         if (pickOverlay == null) return;
+        picker = null;
         removeView(pickOverlay);
         pickOverlay = null;
-    }
-
-    private static class ScrollView extends android.widget.ScrollView {
-        ScrollView(Context c) {
-            super(c);
-            setVerticalScrollBarEnabled(false);
-            setOverScrollMode(OVER_SCROLL_NEVER);
-        }
     }
 }

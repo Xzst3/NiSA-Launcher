@@ -13,6 +13,7 @@ import android.view.View;
 import android.widget.*;
 import io.github.ybshayu.ns.data.DataHub;
 import io.github.ybshayu.ns.data.Prefs;
+import io.github.ybshayu.ns.data.RkPlatform;
 import io.github.ybshayu.ns.ui.IconPaths;
 import io.github.ybshayu.ns.ui.Ui;
 
@@ -33,6 +34,7 @@ final class ControlSheet extends FrameLayout {
     private final LinearLayout content;
     private final Toggle[] switches=new Toggle[2];
     private final TextView[] states=new TextView[2];
+    private TextView source;
     private final long[] pending=new long[2];
     private final boolean[] targets=new boolean[2];
     private final Context ctx;
@@ -56,6 +58,7 @@ final class ControlSheet extends FrameLayout {
         rowTint=light?0x65ffffff:0x10ffffff;
         pressed=light?0x30437fca:0x2affffff;
         content.removeAllViews();
+        source=null;
         home.controlGlass().invalidateSelf();
         Context c=ctx;
         LinearLayout title=row();
@@ -154,10 +157,19 @@ final class ControlSheet extends FrameLayout {
                 if(pending[id]>SystemClock.elapsedRealtime())return;
                 targets[id]=!toggle.on;
                 pending[id]=SystemClock.elapsedRealtime()+5000;
-                if(!home.actions.onToggle(id,targets[id]))pending[id]=0;
+                final long deadline=pending[id];
+                if(!home.actions.onToggle(id,targets[id],new Runnable(){
+                    public void run(){
+                        if(pending[id]!=deadline)return;
+                        pending[id]=0;
+                        refresh();
+                    }
+                }))pending[id]=0;
                 refresh();postDelayed(timeout,5100);
             }});
-            head.addView(hit,72,52);card.addView(head,-1,52);
+            final boolean original=id==1&&RkPlatform.supported();
+            if(!original)head.addView(hit,72,52);
+            card.addView(head,-1,52);
             LinearLayout details=row();details.setBackground(HomeMenu.feedback(0,pressed,10));
             LinearLayout words=Ui.col(ctx);words.setGravity(Gravity.CENTER_VERTICAL);
             words.addView(label(name,22,ink),-1,30);
@@ -165,16 +177,27 @@ final class ControlSheet extends FrameLayout {
             details.addView(words,Ui.lp(0,-1,1));
             details.addView(Ui.icon(ctx,ARROW,20,soft),20,20);
             details.setContentDescription("打开"+name+"设置");
-            details.setOnClickListener(new OnClickListener(){public void onClick(View v){
-                try{
-                    ctx.startActivity(new Intent(id==0?Settings.ACTION_WIFI_SETTINGS:Settings.ACTION_BLUETOOTH_SETTINGS));
-                    close();
-                }catch(RuntimeException ex){Toast.makeText(ctx,"此设备未提供"+name+"设置",Toast.LENGTH_SHORT).show();}
+            (original?card:details).setOnClickListener(new OnClickListener(){public void onClick(View v){
+                boolean ok=id==1?RkPlatform.openBluetooth(ctx):
+                        RkPlatform.open(ctx,new Intent(Settings.ACTION_WIFI_SETTINGS));
+                if(ok)close();
+                else Toast.makeText(ctx,"此设备未提供"+name+"设置",Toast.LENGTH_SHORT).show();
             }});
             card.addView(details,-1,64);
             pair.addView(card,Ui.lpm(0,136,1,i==0?0:12,0,0,0));
         }
         add(pair,136);
+        if(RkPlatform.supported()){
+            LinearLayout local=line(IconPaths.PULSE,"本机音源");
+            source=label("",17,soft);
+            local.addView(source,Ui.lpm(-2,-2,0,10,0,8,0));
+            local.addView(Ui.icon(ctx,ARROW,18,soft),18,18);
+            local.setOnClickListener(new OnClickListener(){public void onClick(View v){
+                if(hub.localSource())return;
+                if(!hub.useLocalSource())Toast.makeText(ctx,"原车服务暂不可切换",Toast.LENGTH_SHORT).show();
+            }});
+            add(local,56);
+        }
         TextView group=label("状态栏图标",17,soft);group.setPadding(6,0,0,0);add(group,36);
         toggleRow(StatusBar.GPS,"定位","show.gps",store.getBoolean("gps",true));
         toggleRow(IconPaths.BT,"蓝牙","show.bt",store.getBoolean("bt",true));
@@ -192,7 +215,12 @@ final class ControlSheet extends FrameLayout {
         if(!open())return;
         if(light!=home.light())render();
         if(mode!=CONNECTIONS)return;
+        if(source!=null)Ui.setText(source,hub.localSource()?"已选用":hub.carSource()+" · 点击切换");
         for(int i=0;i<2;i++){
+            if(i==1&&RkPlatform.supported()){
+                Ui.setText(states[i],hub.bluetoothStatus());
+                continue;
+            }
             boolean connected=i==1&&hub.conn.phoneConnected;
             boolean on=i==0?hub.conn.wifi:(hub.conn.bluetooth||connected);
             if(on==targets[i]||SystemClock.elapsedRealtime()>=pending[i])pending[i]=0;

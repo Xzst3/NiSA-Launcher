@@ -69,7 +69,7 @@ public final class StatusBar extends FrameLayout {
         }
         void refresh(){
             icon(gps,"gps",hub.locationActive());
-            icon(bt,"bt",hub.conn.bluetooth||hub.conn.phoneConnected);
+            icon(bt,"bt",hub.carBluetooth());
             icon(wifi,"wifi",hub.conn.wifi);
             divider.setVisibility(bt.getVisibility()==GONE&&gps.getVisibility()==GONE&&wifi.getVisibility()==GONE?GONE:VISIBLE);
         }

@@ -14,8 +14,8 @@ import android.os.AsyncTask;
 public final class ConnectivityProvider extends BroadcastReceiver {
     private final Context context;
     private final DataHub hub;
-    private WifiManager wifi;
-    private BluetoothAdapter bt;
+    private volatile WifiManager wifi;
+    private volatile BluetoothAdapter bt;
     private boolean started, reading, pending;
 
     ConnectivityProvider(Context context,DataHub hub){
@@ -24,16 +24,20 @@ public final class ConnectivityProvider extends BroadcastReceiver {
     }
     void start(){
         started=true;
-        try{wifi=(WifiManager)context.getSystemService(Context.WIFI_SERVICE);}
-        catch(RuntimeException ignored){}
-        try{bt=BluetoothAdapter.getDefaultAdapter();}
-        catch(RuntimeException ignored){}
         IntentFilter f=new IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION);
         f.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
         f.addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED);
         f.addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED);
         try{context.registerReceiver(this,f);}catch(RuntimeException ignored){}
-        refresh();
+        // resumeUi() requests the initial snapshot.
+    }
+    private WifiManager wifi(){
+        if(wifi==null)wifi=(WifiManager)context.getSystemService(Context.WIFI_SERVICE);
+        return wifi;
+    }
+    private BluetoothAdapter bluetooth(){
+        if(bt==null)bt=BluetoothAdapter.getDefaultAdapter();
+        return bt;
     }
     @Override public void onReceive(Context c,Intent i){refresh();}
     void refresh(){
@@ -44,10 +48,11 @@ public final class ConnectivityProvider extends BroadcastReceiver {
             new AsyncTask<Void,Void,Void>(){
                 boolean wireless,bluetooth,connected;
                 protected Void doInBackground(Void... args){
-                    try{wireless=wifi!=null&&wifi.isWifiEnabled();}catch(RuntimeException ignored){}
+                    try{WifiManager radio=wifi();wireless=radio!=null&&radio.isWifiEnabled();}catch(RuntimeException ignored){}
                     try{
-                        bluetooth=bt!=null&&bt.isEnabled();
-                        connected=bluetooth&&bt.getProfileConnectionState(BluetoothProfile.A2DP)
+                        BluetoothAdapter radio=bluetooth();
+                        bluetooth=radio!=null&&radio.isEnabled();
+                        connected=bluetooth&&radio.getProfileConnectionState(BluetoothProfile.A2DP)
                                 ==BluetoothProfile.STATE_CONNECTED;
                     }catch(RuntimeException ignored){}
                     return null;
@@ -65,13 +70,29 @@ public final class ConnectivityProvider extends BroadcastReceiver {
             }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
         }catch(RuntimeException busy){reading=false;}
     }
-    public boolean setWifi(boolean on){
-        try{return wifi!=null&&wifi.setWifiEnabled(on);}
-        catch(RuntimeException unavailable){return false;}
-    }
-    public boolean setBluetooth(boolean on){
-        try{return bt!=null&&(on?bt.enable():bt.disable());}
-        catch(RuntimeException unavailable){return false;}
+    /** Legacy Wi-Fi and Bluetooth services may block their caller during a transition. */
+    public boolean request(final boolean wireless,final boolean on,final Runnable rejected){
+        if(!started)return false;
+        try{
+            new AsyncTask<Void,Void,Boolean>(){
+                protected Boolean doInBackground(Void... ignored){
+                    try{
+                        if(wireless){
+                            WifiManager radio=wifi();
+                            return radio!=null&&radio.setWifiEnabled(on);
+                        }
+                        BluetoothAdapter radio=bluetooth();
+                        return radio!=null&&(on?radio.enable():radio.disable());
+                    }catch(RuntimeException denied){return false;}
+                }
+                protected void onPostExecute(Boolean accepted){
+                    if(!started)return;
+                    if(!accepted)rejected.run();
+                    refresh();
+                }
+            }.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR);
+            return true;
+        }catch(java.util.concurrent.RejectedExecutionException busy){return false;}
     }
     void stop(){
         started=pending=false;

@@ -10,9 +10,11 @@ import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import io.github.ybshayu.ns.ui.AppDrag;
+import io.github.ybshayu.ns.ui.AppLabelSizes;
 import io.github.ybshayu.ns.ui.AppOrder;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -26,6 +28,8 @@ import java.util.regex.Pattern;
 
 import io.github.ybshayu.ns.data.AppRepo;
 import io.github.ybshayu.ns.data.MusicTarget;
+import io.github.ybshayu.ns.data.RkPlatform;
+import io.github.ybshayu.ns.data.DataHub;
 import io.github.ybshayu.ns.data.Prefs;
 
 /** A fixed action group followed by four or five user-managed apps. */
@@ -33,6 +37,7 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
     private final AppRepo repo;
     private final HomeScreen host;
     private final Prefs prefs;
+    private final AppLabelSizes sizes;
     private final SharedPreferences store;
     private static final String APPS="@apps", EMPTY="-";
     private static final String[] NAV={"com.autonavi.amapauto","com.autonavi.minimap","com.baidu.BaiduMap"};
@@ -100,6 +105,8 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
 
     AppStrip(Context c, HomeScreen host,AppRepo repo,Prefs prefs,SharedPreferences store){
         super(c);this.host=host;this.repo=repo;this.prefs=prefs;this.store=store;
+        DisplayMetrics display=c.getResources().getDisplayMetrics();
+        sizes=new AppLabelSizes(display.widthPixels,display.heightPixels);
         setBaselineAligned(false);
         setGravity(Gravity.CENTER);
     }
@@ -119,7 +126,14 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
     private void defaults(){
         for(String id:store.getString("bar."+page,"").split(","))fill(id);
         for(String id:prefs.getFavApps())fill(id);
-        for(String id:NAV)fill(id);
+        if(RkPlatform.supported()&&installed.containsKey("android.car.app.gps"))fill("android.car.app.gps");
+        else for(String id:NAV)fill(id);
+        if(RkPlatform.supported()){
+            fill(MusicTarget.POWERAMP);
+            fill("android.car.app.bt");
+            fill("android.car.app.media");
+            fill("android.car.app.radio");
+        }
         for(String id:MUSIC)fill(id);
         for(String id:COMMON)fill(id);
         for(AppRepo.Entry e:installed.values()){
@@ -169,9 +183,14 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         AppRepo.Entry e=installed.get(id);return e==null||e.label==null||id.equals(e.label)?"未命名应用":e.label;
     }
     private String fixedPlayer(){return store.getString(MusicTarget.FIXED,"");}
+    String musicTarget(){
+        String fixed=fixedPlayer();
+        String source=DataHub.get(getContext()).activeCarPackage();
+        if(fixed.isEmpty()&&!source.isEmpty()&&installed.containsKey(source))return source;
+        return MusicTarget.resolve(fixed,store.getString(MusicTarget.LAST,""),installed.keySet());
+    }
     void openMusic(){
-        String last=store.getString(MusicTarget.LAST,"");
-        String target=MusicTarget.resolve(fixedPlayer(),last,installed.keySet());
+        String target=musicTarget();
         if(target!=null)open(target);
         else choosePlayer();
     }
@@ -215,6 +234,11 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         final ArrayList<String> players=new ArrayList<String>();
         addPlayer(players,fixedPlayer());
         addPlayer(players,store.getString(MusicTarget.LAST,""));
+        if(RkPlatform.supported()){
+            addPlayer(players,"android.car.app.bt");
+            addPlayer(players,"android.car.app.media");
+            addPlayer(players,"android.car.app.radio");
+        }
         for(String id:MUSIC)addPlayer(players,id);
         // OEMs ship their Bluetooth and USB players under different package names.
         for(AppRepo.Entry item:installed.values()){
@@ -257,6 +281,24 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         if(APPS.equals(k))host.actions.onOpenApps();
         else host.actions.onOpenApp(k,name(k));
     }
+    private static final class DockLabel extends TextView {
+        private final int normal;
+        private final float measured;
+        DockLabel(Context c,String title,int color,int size){
+            super(c);
+            normal=size;
+            setGravity(Gravity.CENTER);setTextColor(color);setSingleLine(true);
+            setTypeface(Typeface.DEFAULT_BOLD);setIncludeFontPadding(false);
+            setTextSize(TypedValue.COMPLEX_UNIT_PX,size);
+            setEllipsize(TextUtils.TruncateAt.END);setText(title);
+            measured=getPaint().measureText(title);
+        }
+        @Override protected void onMeasure(int w,int h){
+            int size=AppLabelSizes.fit(normal,MeasureSpec.getSize(w),measured);
+            if(getTextSize()!=size)setTextSize(TypedValue.COMPLEX_UNIT_PX,size);
+            super.onMeasure(w,h);
+        }
+    }
     private LinearLayout tile(String title,Drawable icon){
         LinearLayout button=new LinearLayout(getContext());
         button.setOrientation(VERTICAL);button.setGravity(Gravity.CENTER);
@@ -266,15 +308,13 @@ final class AppStrip extends LinearLayout implements AppRepo.Listener {
         ImageView picture=new ImageView(getContext());
         picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
         picture.setImageDrawable(icon);
-        int size=page==1?36:40;
+        boolean side=page==1;
+        int size=AppLabelSizes.dockIcon(side);
         button.addView(picture,size,size);
-        TextView label=new TextView(getContext());
-        label.setGravity(Gravity.CENTER);label.setTextColor(ink);label.setSingleLine(true);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_PX,page==1?14:16);
-        label.setTypeface(Typeface.DEFAULT_BOLD);label.setIncludeFontPadding(false);
-        label.setEllipsize(TextUtils.TruncateAt.END);label.setText(title);
-        LayoutParams text=new LayoutParams(-1,page==1?20:23);
-        text.setMargins(4,page==1?3:4,4,0);button.addView(label,text);
+        TextView label=new DockLabel(getContext(),title,ink,sizes.dockText(side));
+        LayoutParams text=new LayoutParams(-1,AppLabelSizes.dockLine(side));
+        int inset=side?2:4;
+        text.setMargins(inset,AppLabelSizes.dockGap(side),inset,0);button.addView(label,text);
         return button;
     }
     private void addFixedActions(LinearLayout apps){

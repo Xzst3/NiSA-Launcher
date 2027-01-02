@@ -7,6 +7,10 @@ enum WeatherChoice {
     static WeatherChoice restore(boolean selected,boolean pending){
         return pending?OFFER:selected?WEATHER:CALENDAR;
     }
+    WeatherChoice network(boolean known,boolean online){
+        // An unanswered network query must not rewrite a saved weather preference.
+        return known?connected(online):this;
+    }
     WeatherChoice connected(boolean online){
         return this==WEATHER&&!online?OFFER:this;
     }

@@ -30,12 +30,12 @@ final class ListeningView extends View {
     private static final long FADE_MS=380;
     private static final int TOOLS_MS=160;
     private long toolsChanged;
-    private float fromAlpha=1;
+    private float fromAlpha;
 
     ListeningView(Context context,CockpitArt art,DataHub hub,GlassLayer glass){
         super(context);this.art=art;this.hub=hub;this.glass=glass;
         setVisibility(GONE);
-        setContentDescription("音乐播放页，轻点空白处隐藏或显示顶部按钮，长按返回封面，左右滑动切歌，左端切换循环，右端切换随机");
+        setContentDescription("音乐播放页，轻点空白处显示或隐藏顶部按钮，长按返回封面，左右滑动切歌，左端切换循环，右端切换随机");
         triangle.moveTo(-12,-16);
         triangle.quadTo(-12,-21,-7,-18);
         triangle.lineTo(17,-3);
@@ -56,7 +56,8 @@ final class ListeningView extends View {
         if(!on){oldBack=oldPicture=null;touch(0,-1);}
         glass.playerBackground(on?back:null);
         if(getVisibility()!=VISIBLE){
-            box.toolsVisible=true;fromAlpha=1;toolsChanged=0;
+            // A new visit starts with just the clock. Discard any unfinished fade.
+            box.toolsVisible=false;fromAlpha=0;toolsChanged=0;
             image=null;back=picture=null;
         }
     }
@@ -152,7 +153,7 @@ final class ListeningView extends View {
         float offset=style==ListeningLayout.SIMPLE?box.side*.092f:0;
         art.type(c,name,box.x-2,(single?(box.title+box.artist)*.5f:box.title)+offset,56*s,WHITE,false,box.w);
         if(!single)art.type(c,artist,box.x,box.artist+offset,29*s,SOFT,false,box.w);
-        drawTrack(c,song);
+        if(!hub.carTrack())drawTrack(c,song);
         PlaybackModes state=hub.playbackModes();
         box.showModes(state!=null);
         if(state!=null){
@@ -160,7 +161,7 @@ final class ListeningView extends View {
             modes.draw(c,state,false,box.center-2*box.step,box.controls,scale,WHITE,pressed==ListeningLayout.REPEAT);
             modes.draw(c,state,true,box.center+2*box.step,box.controls,scale,WHITE,pressed==ListeningLayout.SHUFFLE);
         }
-        for(int i=-1;i<=1;i++)drawButton(c,i,song.playing);
+        for(int i=-1;i<=1;i++)if(i!=0||!hub.radioSelected())drawButton(c,i,song.playing);
     }
     private void drawTools(Canvas c){
         long now=SystemClock.uptimeMillis();

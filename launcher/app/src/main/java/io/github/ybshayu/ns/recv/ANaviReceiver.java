@@ -69,7 +69,17 @@ public class ANaviReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null) return;
+        if (intent == null || !ACTION.equals(intent.getAction())) return;
+        try {
+            receive(intent);
+        } catch (android.os.BadParcelableException invalid) {
+            // A vendor-specific extra that cannot be unparcelled must not kill Home.
+        } catch (ClassCastException invalid) {
+            // Different navigation versions sometimes disagree about extra types.
+        }
+    }
+
+    private void receive(Intent intent) {
         // KitKat's typed getters return the fallback on a type mismatch. Inspect the
         // actual values from a single Bundle copy, including string-valued broadcasts.
         android.os.Bundle extras = intent.getExtras();
@@ -113,8 +123,7 @@ public class ANaviReceiver extends BroadcastReceiver {
             /* v1.9.11：CAMERA_SPEED < 20 视为无效，别拿 0/1 当限速显示 */
             int camSpeed = NavNumber.integer(extras.get("CAMERA_SPEED"), -1);
             if (camSpeed < 20) camSpeed = -1;
-            /* v1.9.30：高德 10001 自带车辆经纬度（CAR_LATITUDE/CAR_LONGITUDE），
-             * 天气跟随城市优先用它；实车是否带值由下一次日志确认。 */
+            // Navigation position is local. Weather uses the selected city or IP.
             double carLat = NavNumber.decimal(extras.get("CAR_LATITUDE"));
             double carLon = NavNumber.decimal(extras.get("CAR_LONGITUDE"));
             if (!Double.isNaN(carLat) && !Double.isNaN(carLon)) {

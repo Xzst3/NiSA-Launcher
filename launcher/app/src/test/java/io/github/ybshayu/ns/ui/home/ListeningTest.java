@@ -10,7 +10,6 @@ public final class ListeningTest {
     public static void main(String[] args){
         check(CoverRhythm.LAYERS==8,"original player trace count");
         CockpitLayout home=new CockpitLayout();
-        ListeningLayout layout=new ListeningLayout();
         CoverPress p=new CoverPress();
         for(int[] size:new int[][]{{800,480},{960,540},{1024,600},{1024,768},{1280,480},
                 {1280,720},{1920,1080},{1920,720},{2560,720},{854,480}}){
@@ -48,6 +47,7 @@ public final class ListeningTest {
             dock.reset();
             check(!dock.move(x,h-90),"cancel");
             {
+                ListeningLayout layout=new ListeningLayout();
                 layout.fit(w,h);
                 check(layout.screenBottom==h,"player always full height");
                 check(layout.w>CoverRhythm.WIDTH&&layout.w<=w*.436f,"wave fits progress width");
@@ -79,6 +79,12 @@ public final class ListeningTest {
                 check(layout.target(layout.left+30,layout.top+30)==ListeningLayout.ALBUM,"album");
                 check(layout.target(layout.x,layout.wave)==ListeningLayout.WAVE,"wave");
                 check(layout.target(layout.x+layout.w,layout.track)==ListeningLayout.SEEK,"end of track");
+                check(!layout.toolsVisible&&layout.target(60,46)==ListeningLayout.NONE
+                        &&layout.target(w-235,46)==ListeningLayout.NONE,"first frame has no corner controls");
+                p.start(true,24,h/2,layout.target(24,h/2),13);
+                check(p.finish(25,h/2,layout.target(25,h/2))==ListeningLayout.TOGGLE_TOOLS,"show tools on first tap");
+                layout.toolsVisible=true;
+                layout.fit(w,h);
                 check(layout.target(w-235,46)==ListeningLayout.STYLE,"styles");
                 check(layout.target(60,46)==ListeningLayout.BACK,"return");
                 p.start(true,24,h/2,layout.target(24,h/2),13);

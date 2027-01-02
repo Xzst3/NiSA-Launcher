@@ -28,6 +28,10 @@ final class PageSwipe {
         if(mode!=2&&y<=top&&dy>65*Math.min(width/1280f,height/720f)&&dy>horizontal*1.5f)
             return CONTROLS;
         if(mode==0||mode==1){
+            // The bezel can hide the status bar. Start on the upper right card
+            // below it too, leaving the lower half for music and Dock gestures.
+            if(!music&&x>=width*2f/3f&&y<height*.45f
+                    &&dy>height*.10f&&dy>horizontal*1.5f)return CONTROLS;
             if(-dy>height*.14f&&-dy>horizontal*1.5f){
                 if(x<=width*.15f)return QUICK_LEFT;
                 if(x>=width*.85f)return QUICK_RIGHT;

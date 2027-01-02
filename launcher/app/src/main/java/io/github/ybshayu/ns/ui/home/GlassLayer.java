@@ -61,15 +61,21 @@ final class GlassLayer extends View {
     void dockAmount(float amount){
         if(dockAmount!=amount){dockAmount=amount;invalidate();}
     }
-    private View underlay;
     private int revision;
-    private String cacheKey;
+    private String cacheKey, loadingWallpaper;
+
+    // HomeActivity is already decoding this image. Do not decode a second
+    // full-sized copy if the device boots directly into the cover layout.
+    void loadingWallpaper(String file){
+        loadingWallpaper=file;
+        if(file==null)prepare();
+    }
 
     GlassLayer(Context c, CockpitLayout layout, CoverPhoto cover) { super(c); this.layout=layout;this.cover=cover; }
 
-    void set(int page, boolean light, String name, Bitmap custom, View underlay, int revision){
+    void set(int page, boolean light, String name, Bitmap custom, int revision){
         this.page=page;this.light=light;this.name=name; // The two driving layouts share one blur.
-        this.custom=custom;this.underlay=underlay;this.revision=revision;
+        this.custom=custom;this.revision=revision;
         prepare();invalidate();
     }
     protected void onSizeChanged(int w,int h,int oldW,int oldH){
@@ -97,29 +103,33 @@ final class GlassLayer extends View {
     private void prepare(){
         final int w=getWidth(),h=getHeight();
         if(w==0||h==0||name==null)return;
+        if(custom==null&&name.equals(loadingWallpaper)){
+            // Invalidate an older cover callback even while awaiting the dashboard image.
+            generation++;
+            cacheKey=null;
+            return;
+        }
         final int radius=2+Math.round(strength/10f);
-        final String wallpaperKey=name+":"+w+"x"+h+":"+revision+":"+System.identityHashCode(custom);
-        final String key=radius+":"+wallpaperKey;
+        // Share both the finished blur and any pending work across layouts. Revision
+        // identifies the dashboard bitmap even when its file path has been reused.
+        final String requested=name;
+        boolean changed=!requested.equals(loaded);
+        final Bitmap input=custom!=null?custom:changed?null:image;
+        // The cover is shown immediately. A->B->A can happen before the worker
+        // finishes, so its pixel reference and file identity must change together.
+        image=requested.isEmpty()?null:input;
+        loaded=requested;
+        cover.show(image);
+        final String key=radius+":"+w+"x"+h+":"+(custom!=null?"wall:"+revision:"cover:"+requested);
         if(key.equals(cacheKey))return;
         cacheKey=key;
         final int token=++generation;
-        final String requested=name;
-        final int smallH=Math.max(60,Math.round(320f*h/w));
-        final Bitmap snapshot;
-        if(underlay!=null&&custom==null&&requested.isEmpty()){
-            try{
-                snapshot=Bitmap.createBitmap(320,smallH,Bitmap.Config.ARGB_8888);
-                Canvas c=new Canvas(snapshot);c.scale(320f/w,smallH/(float)h);underlay.draw(c);
-            }catch(OutOfMemoryError low){
-                cacheKey=null;
-                return;
-            }
-        }else snapshot=null;
-        final Bitmap input=custom!=null?custom:requested.equals(loaded)?image:null;
-        if(!requested.equals(loaded)||requested.isEmpty()){
-            image=null;cover.show(null);
-            if(!requested.equals(loaded)){frost=null;controls.invalidateSelf();}
+        if(changed){
+            frost=null;
+            controls.invalidateSelf();
         }
+        if(requested.isEmpty()&&input==null)return;
+        final int smallH=Math.max(60,Math.round(320f*h/w));
         final Context context=getContext().getApplicationContext();
         WORK.execute(new Runnable(){public void run(){
             if(token!=generation)return;
@@ -136,13 +146,17 @@ final class GlassLayer extends View {
                 }
                 if(token!=generation)return;
                 final Bitmap wall=decoded;
-                final Bitmap blurred=snapshot==null?Bitmap.createBitmap(320,smallH,Bitmap.Config.ARGB_8888):snapshot;
-                if(snapshot==null)CockpitArt.crop(new Canvas(blurred),wall,320,smallH,new Paint(Paint.FILTER_BITMAP_FLAG));
+                if(wall==null){
+                    main.post(new Runnable(){public void run(){if(token==generation)cacheKey=null;}});
+                    return;
+                }
+                final Bitmap blurred=Bitmap.createBitmap(320,smallH,Bitmap.Config.ARGB_8888);
+                CockpitArt.crop(new Canvas(blurred),wall,320,smallH,new Paint(Paint.FILTER_BITMAP_FLAG));
                 blur(blurred,radius);
                 if(token!=generation)return;
                 main.post(new Runnable(){public void run(){
                     if(token!=generation)return;
-                    image=requested.isEmpty()?null:wall;loaded=requested;cover.show(image);
+                    image=name.isEmpty()?null:wall;loaded=name;cover.show(image);
                     Matrix m=new Matrix();m.setScale(w/320f,h/(float)smallH);
                     frost=new BitmapShader(blurred,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
                     frost.setLocalMatrix(m);
@@ -157,8 +171,8 @@ final class GlassLayer extends View {
                 main.post(new Runnable(){public void run(){
                     if(token!=generation)return;
                     cacheKey=null;
-                    if(wall!=null&&!requested.isEmpty()){
-                        image=wall;loaded=requested;cover.show(image);invalidate();
+                    if(wall!=null&&!name.isEmpty()){
+                        image=wall;loaded=name;cover.show(image);invalidate();
                     }
                 }});
             }

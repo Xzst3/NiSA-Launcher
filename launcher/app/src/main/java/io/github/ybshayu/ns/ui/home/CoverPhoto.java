@@ -11,7 +11,20 @@ import android.widget.ImageView;
 
 /** Only the picture is transformed. Controls and blur stay in screen coordinates. */
 final class CoverPhoto extends ImageView {
-    private boolean active;
+    private boolean active, foreground;
+    private View underlay;
+    void underlay(View view) {
+        underlay = view;
+        updateUnderlay();
+    }
+    private void updateUnderlay() {
+        // An opaque center-crop covers the entire screen, even at the widest point
+        // of the pan. Keep the original backdrop for transparent user images.
+        if (underlay != null) {
+            boolean opaque = foreground && picture != null && !picture.hasAlpha();
+            underlay.setVisibility(opaque ? INVISIBLE : VISIBLE);
+        }
+    }
     private ObjectAnimator pan;
     private Bitmap picture;
     CoverPhoto(Context context) {
@@ -23,9 +36,12 @@ final class CoverPhoto extends ImageView {
         stopPan();
         picture = next;
         setImageBitmap(next);
+        updateUnderlay();
         sync();
     }
-    void running(boolean on) {
+    void running(boolean on, boolean foreground) {
+        this.foreground = foreground;
+        updateUnderlay();
         active = on;
         sync();
     }

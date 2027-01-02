@@ -2,10 +2,7 @@ package io.github.ybshayu.ns.ui.home;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.Shader;
 import android.graphics.RectF;
 import android.media.audiofx.Visualizer;
 import android.os.Handler;
@@ -22,9 +19,6 @@ final class SpectrumView extends View {
     private final RectF bar=new RectF();
     private final float[] heights=new float[SpectrumBands.COUNT];
     private final float[] frame=new float[SpectrumBands.COUNT];
-    private final CoverRhythm rhythm=new CoverRhythm();
-    private final Paint wave=new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path curve=new Path();
     private final Paint column=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RhythmHold hold=new RhythmHold();
     private ListeningLayout listening;
@@ -41,7 +35,13 @@ final class SpectrumView extends View {
         if(box!=null&&style!=ListeningLayout.SIMPLE&&effects==null)effects=new PlayerEffects();
         invalidate();
     }
-    private final Runnable fade=new Runnable(){public void run(){invalidate();}};
+    private boolean tailQueued;
+    private final Runnable redraw=new Runnable(){
+        public void run(){tailQueued=false;invalidate();}
+    };
+    private void cancelRedraw(){
+        if(tailQueued){removeCallbacks(redraw);tailQueued=false;}
+    }
     private String lastTitle="";
     private DataHub.Music lastSource;
     private long switchUntil;
@@ -55,10 +55,6 @@ final class SpectrumView extends View {
     SpectrumView(Context c,CockpitArt art,NowPlaying player){
         super(c);this.art=art;this.player=player;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        wave.setStyle(Paint.Style.STROKE);wave.setStrokeJoin(Paint.Join.ROUND);
-        wave.setShader(new LinearGradient(0,0,CoverRhythm.WIDTH,0,
-                new int[]{0x0049e5fa,0xff3acbfa,0xff92f9ff,0xffe2deff,0xffa389ff,0x00e687ff},
-                null,Shader.TileMode.CLAMP));
         column.setColor(0xfffffcf5);column.setStrokeWidth(4);column.setStrokeCap(Paint.Cap.ROUND);
     }
     void active(boolean visible,int style,DataHub.Music source){
@@ -75,7 +71,7 @@ final class SpectrumView extends View {
         sync();
     }
     private void clearTail(){
-        removeCallbacks(fade);
+        cancelRedraw();
         hold.reset();switchUntil=0;
     }
     @Override protected void onAttachedToWindow(){
@@ -85,7 +81,9 @@ final class SpectrumView extends View {
         super.onWindowFocusChanged(focused);sync();
     }
     @Override protected void onWindowVisibilityChanged(int visibility){
-        super.onWindowVisibilityChanged(visibility);sync();
+        super.onWindowVisibilityChanged(visibility);
+        if(visibility!=VISIBLE)clearTail();
+        sync();
     }
     @Override protected void onDetachedFromWindow(){
         attached=false;sync();clearTail();
@@ -118,19 +116,19 @@ final class SpectrumView extends View {
         }
     }
 
-    private final class Reader implements Runnable {
-        private final Handler queue;
+    // Keep references to Visualizer in a lazily loaded class. Some TV firmware
+    // has no matching native library. A failed load must leave the player usable.
+    private static final class Capture {
         private Visualizer effect;
         private byte[] fft;
         private SpectrumBands bands;
-        private int quiet,retries;
-        Reader(Handler queue){this.queue=queue;}
-        private boolean start(){
+        boolean start(){
             effect=new Visualizer(0);
             if(!effect.getEnabled()){
                 int[] range=Visualizer.getCaptureSizeRange();
+                if(range==null||range.length<2||range[0]>range[1])return false;
                 int size=Math.min(range[1],Math.max(range[0],1024));
-                if(effect.setCaptureSize(size)!=Visualizer.SUCCESS)return false;
+                if(size<128||size>4096||effect.setCaptureSize(size)!=Visualizer.SUCCESS)return false;
                 if(effect.setEnabled(true)!=Visualizer.SUCCESS)return false;
             }
             int size=effect.getCaptureSize(),hz=effect.getSamplingRate()/1000;
@@ -138,21 +136,36 @@ final class SpectrumView extends View {
             fft=new byte[size];bands=new SpectrumBands(size,hz);
             return true;
         }
+        boolean read(){return effect.getFft(fft)==Visualizer.SUCCESS;}
+        boolean update(){return bands.update(fft);}
+        void release(){
+            if(effect!=null)effect.release();
+            effect=null;
+        }
+    }
+
+    private final class Reader implements Runnable {
+        private final Handler queue;
+        private Capture capture;
+        private int quiet,retries;
+        Reader(Handler queue){this.queue=queue;}
         @Override public void run(){
             if(current!=this)return;
             try{
-                if(effect==null&&!start()){unavailable();return;}
-                if(effect.getFft(fft)!=Visualizer.SUCCESS){
+                if(capture==null){
+                    capture=new Capture();
+                    if(!capture.start()){unavailable();return;}
+                }
+                if(!capture.read()){
                     unavailable();
-                    // A route switch can invalidate a previously working output mix.
+                    // Route changes may interrupt an existing audio effect briefly.
                     if(current==this&&retries++<2)queue.postDelayed(this,1000);
                     return;
                 }
                 retries=0;
-                boolean valid=bands.update(fft);
+                boolean valid=capture.update();
                 publish(valid);
                 quiet=valid?0:quiet+1;
-                // Original 15 Hz cadence, with fewer probes on a silent path.
                 if(current==this)queue.postDelayed(this,quiet>12?250:66);
             }catch(RuntimeException error){unavailable();}
             catch(LinkageError error){unavailable();}
@@ -160,7 +173,7 @@ final class SpectrumView extends View {
         private void publish(boolean valid){
             synchronized(heights){
                 if(current!=this||(!signal&&!valid))return;
-                if(valid)System.arraycopy(bands.levels,0,heights,0,heights.length);
+                if(valid)System.arraycopy(capture.bands.levels,0,heights,0,heights.length);
                 signal=valid;lastFrame=SystemClock.uptimeMillis();
             }
             postInvalidateOnAnimation();
@@ -168,12 +181,11 @@ final class SpectrumView extends View {
         private void unavailable(){
             publish(false);
             release();
-            // Unsupported effects and denied permissions stay hidden until playback restarts.
         }
         void release(){
-            if(effect==null)return;
-            try{effect.release();}catch(RuntimeException ignored){}catch(LinkageError ignored){}
-            effect=null;
+            if(capture==null)return;
+            try{capture.release();}catch(RuntimeException ignored){}catch(LinkageError ignored){}
+            capture=null;
         }
     }
 
@@ -188,55 +200,38 @@ final class SpectrumView extends View {
         }
         float scale=1,alpha=1;
         if(live){
-            if(hold.waiting())removeCallbacks(fade);
+            cancelRedraw();
             switchUntil=0;
             hold.live();
-            if(mode==CoverRhythm.WAVE)rhythm.prepare(frame,time);
+            if(mode==CoverRhythm.WAVE){
+                if(effects==null)effects=new PlayerEffects();
+                effects.prepareWave(frame,time);
+            }
         }else{
-            boolean first=!hold.waiting();
             int elapsed=hold.elapsed(now);
-            if(elapsed>=RhythmHold.TOTAL_MS)return;
+            if(elapsed>=RhythmHold.TOTAL_MS){cancelRedraw();return;}
             scale=RhythmHold.scale(elapsed);
             alpha=RhythmHold.alpha(elapsed);
-            int delay=RhythmHold.HOLD_MS-elapsed;
-            if(scale>0||delay<=0)postInvalidateDelayed(33);
-            // No redraw loop during the static part of the five-second pause.
-            if(first)postDelayed(fade,delay);
+            if(!tailQueued)tailQueued=postDelayed(redraw,RhythmHold.nextDelay(elapsed));
         }
         if(listening!=null&&effects!=null){
             effects.draw(c,listening,playerStyle,frame,time,scale);
             c.save();
             c.translate(listening.x,listening.wave);
             if(mode==CoverRhythm.WAVE){
-                effects.drawWave(c,listening,rhythm,scale,alpha);
+                effects.drawWave(c,listening.w,1.6f*listening.size,scale,alpha);
             }else{
                 c.scale(listening.w/CoverRhythm.WIDTH,1.6f*listening.size);
                 c.translate(0,-CoverRhythm.HEIGHT*.5f);
                 drawBars(c,scale,alpha);
             }
             c.restore();
-        }else if(mode==CoverRhythm.WAVE)drawWave(c,scale,alpha);
-        else if(mode==CoverRhythm.BARS)drawBars(c,scale,alpha);
+        }else if(mode==CoverRhythm.WAVE){
+            c.save();c.translate(0,CoverRhythm.HEIGHT*.5f);
+            effects.drawWave(c,CoverRhythm.WIDTH,1f,scale,alpha);
+            c.restore();
+        }else if(mode==CoverRhythm.BARS)drawBars(c,scale,alpha);
         else drawCard(c,scale,alpha);
-    }
-
-    private void drawWave(Canvas c,float scale,float alpha){
-        if(scale==0){
-            wave.setStrokeWidth(2.4f);wave.setAlpha(Math.round(232*alpha));
-            c.drawLine(0,CoverRhythm.HEIGHT*.5f,CoverRhythm.WIDTH,CoverRhythm.HEIGHT*.5f,wave);
-            return;
-        }
-        float center=CoverRhythm.HEIGHT*.5f;
-        for(int n=0;n<CoverRhythm.LAYERS;n++){
-            boolean outer=n==0||n==CoverRhythm.LAYERS-1;
-            wave.setStrokeWidth(outer?2.2f:1f);
-            wave.setAlpha(n==0?245:outer?204:26+3*Math.abs(7-2*n));
-            curve.rewind();curve.moveTo(0,center);
-            for(int i=1;i<=CoverRhythm.STEPS;i++){
-                curve.lineTo((float)CoverRhythm.WIDTH*i/CoverRhythm.STEPS,center+scale*rhythm.offset(n,i));
-            }
-            c.drawPath(curve,wave);
-        }
     }
 
     private void drawBars(Canvas c,float scale,float alpha){

@@ -15,22 +15,25 @@ final class DriveView extends View {
     private Bitmap vehicle;
     private android.os.AsyncTask<Void,Void,Bitmap> loading;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
-    private final Path[] edges={new Path(),new Path()};
+    private final float[] edges=new float[8];
     private final Path[] lamps={new Path(),new Path()};
     private final RectF brakeBar=new RectF();
     private final Shader[] halos=new Shader[2];
     private final RectF car=new RectF(),ground=new RectF();
     private final Matrix transform=new Matrix();
     private final NumberFormat commas=NumberFormat.getIntegerInstance(Locale.US);
-    private Shader road,white,blue,red,flash,shadow;
-    private float phase,force,top,center;
-    private long last;
+    private Shader road,white,blue,red,forwardFlash,brakeFlash,shadow;
+    private final RoadMotion cue=new RoadMotion();
+    private float top,center;
+    private int brake=-1;
     private int speed=-2,fuel=-1;
     private long mileage=-1;
-    private String digits="",oil="",odo="";
+    private String digits="",oil="",odo="",outside="";
     private boolean wide,showData,active;
-    private int lastSpeed=Integer.MIN_VALUE;
-    private float target;
+    private boolean lightRoad;
+    private float target,digitHalf,unitWidth;
+    private int measuredSpeed=-1;
+    private boolean measuredWide;
     private boolean framePending;
     private final Runnable step=new Runnable(){
         public void run(){framePending=false;if(active&&isShown())invalidate();}
@@ -42,11 +45,13 @@ final class DriveView extends View {
         p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
     }
     void configure(boolean panoramic,boolean data){
-        wide=panoramic;showData=data;setup();invalidate();
+        wide=panoramic;showData=data;
+        if(road==null||art.light!=lightRoad)setup();
+        invalidate();
     }
     void running(boolean run){
         if(active==run)return;
-        active=run;last=0;
+        active=run;cue.reset();
         removeCallbacks(step);framePending=false;
         if(run){loadVehicle();invalidate();}
     }
@@ -81,7 +86,7 @@ final class DriveView extends View {
         releaseIfIdle();
         removeCallbacks(step);
         framePending=false;
-        last=0;
+        cue.reset();
         super.onDetachedFromWindow();
     }
     void refresh(){
@@ -89,12 +94,17 @@ final class DriveView extends View {
         long time=SystemClock.elapsedRealtime();
         int v=Math.round(hub.motion.speedKmh(time));float a=hub.motion.intensity(time);
         int f=hub.fuelPercent();long m=hub.totalMileage();
-        if(f!=fuel||m!=mileage||v!=lastSpeed||a!=target){
+        // A frame can expire the speed between two GPS updates. Compare against
+        // what was actually drawn so an identical speed can replace the dashes.
+        String temp=hub.outsideTemperature();
+        if(f==fuel&&m==mileage&&v==speed&&a==target&&brake==hub.brakeLevel()&&outside.equals(temp))return;
+        outside=temp;
+        if(f!=fuel||m!=mileage){
             fuel=f;mileage=m;
             oil=f>=0&&f<=100?f+"%":"";
             odo=m>0&&m<10000000?commas.format(m):"";
-            lastSpeed=v;target=a;invalidate();
         }
+        invalidate();
     }
     protected void onSizeChanged(int w,int h,int ow,int oh){setup();}
     private Shader vertical(int a,int b,int d,int end){
@@ -105,17 +115,24 @@ final class DriveView extends View {
         float w=getWidth(),h=getHeight();
         if(w<=0||h<=0)return;
         center=w*.5f;top=.218f*h;
-        boolean day=art.light;
+        boolean day=lightRoad=art.light;
         road=vertical(0,day?0x224d668f:0x30041127,day?0x374d668f:0x5c041127,0);
         white=vertical(0,day?0xa0ffffff:0x55d9e7ff,day?0xeeffffff:0x96d9e7ff,0);
         blue=vertical(0,day?0x990065f7:0x803cbfff,day?0xff0067f8:0xff3cbfff,0);
         red=vertical(0,0x82f13245,day?0xffdb1628:0xffff3946,0);
-        flash=new LinearGradient(0,0,0,h*.32f,new int[]{0x00ffffff,0xaaffffff,0x00ffffff},
-                new float[]{0,.70f,1},Shader.TileMode.CLAMP);
+        // Two slim tinted sweeps, aligned with the existing perspective lines.
+        float span=(h-top)*.38f;
+        forwardFlash=new LinearGradient(0,-span,0,span*.22f,
+                new int[]{0x000793ff,0xf013afff,0xffd5faff,0x000793ff},
+                new float[]{0,.64f,.82f,1},Shader.TileMode.CLAMP);
+        brakeFlash=new LinearGradient(0,-span*.22f,0,span,
+                new int[]{0x00ff1912,0xffffc0ac,0xffff2a19,0x00ff1912},
+                new float[]{0,.18f,.40f,1},Shader.TileMode.CLAMP);
         for(int j=0;j<2;j++){
             float sign=j*2-1;
-            edges[j].reset();edges[j].moveTo(center+sign*.100f*w,top);
-            edges[j].lineTo(center+sign*.458f*w,h);
+            int i=j*4;
+            edges[i]=center+sign*.100f*w;edges[i+1]=top;
+            edges[i+2]=center+sign*.458f*w;edges[i+3]=h;
         }
         lane.reset();lane.moveTo(center-.104f*w,top);lane.lineTo(center+.104f*w,top);
         lane.lineTo(center+.48f*w,h);lane.lineTo(center-.48f*w,h);lane.close();
@@ -146,45 +163,53 @@ final class DriveView extends View {
     private void edge(Canvas c,Shader shader,float width,int opacity){
         p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(width);p.setShader(shader);
         p.setAlpha(Math.min(255,opacity));
-        for(Path edge:edges)c.drawPath(edge,p);
+        // Batch the two straight edges. The old GPU path cache otherwise
+        // rasterizes a large mostly transparent mask for each diagonal.
+        c.drawLines(edges,p);
     }
     protected void onDraw(Canvas c){
         if(road==null)return;
         long t=SystemClock.elapsedRealtime();
-        float dt=last==0?.04f:Math.min(.12f,(t-last)/1000f);last=t;
         int v=Math.round(hub.motion.speedKmh(t));
         if(v!=speed){speed=v;digits=v<0?"–":String.valueOf(v);}
-        float goal=hub.motion.intensity(t);
-        force=v<=0?0:force+(goal-force)*Math.min(1f,dt*6f);
-        float energy=Math.abs(force);
-        phase=(phase+dt*Math.min(1.45f,Math.max(0,v)/65f)+1f)%1f;
+        target=hub.motion.intensity(t);
+        brake=hub.brakeLevel();
+        cue.step(t,v,target,brake);
         p.setStyle(Paint.Style.FILL);p.setShader(road);p.setAlpha(255);
         c.drawPath(lane,p);
-        float stroke=wide?3.4f:2.8f;
-        edge(c,white,stroke,225);
-        float strength=Math.min(1f,Math.max(v,0)/10f)*Math.min(1f,.09f+.14f*Math.min(1f,v/68f)+energy*.85f);
-        if(strength>.01f){
-            Shader color=force<-.055f?red:blue;
-            edge(c,color,stroke*2.5f,(int)(28*strength));
-            edge(c,color,stroke,(int)(255*strength));
-            float u=force<-.055f?1-phase:phase;
-            transform.setTranslate(0,top+(.09f+.66f*u)*(getHeight()-top));
-            flash.setLocalMatrix(transform);
-            edge(c,flash,stroke,(int)(230*strength*4*phase*(1-phase)));
-        }
+        float stroke=wide?4.4f:3.8f;
+        float forward=cue.blue*(1-cue.red);
+        edge(c,white,stroke,(int)(218-94*Math.max(forward,cue.red)));
+        if(forward>0)trail(c,blue,forwardFlash,stroke,forward);
+        if(cue.red>0)trail(c,red,brakeFlash,stroke,cue.red);
         p.setShader(null);p.setColor(Color.WHITE);p.setStyle(Paint.Style.FILL);
         c.save();c.translate(center,ground.centerY());c.scale(ground.width()/2,ground.height()/2);
         p.setShader(shadow);c.drawCircle(0,0,1,p);c.restore();
         p.setShader(null);
         if(vehicle!=null){
             c.drawBitmap(vehicle,null,car,p);
-            if(force<-.1f&&v>0)braking(c,-force);
+            if(cue.red>0)braking(c,cue.red);
         }
         drawSpeed(c);
-        if(wide&&showData)metrics(c);
-        if(active&&isShown()&&v>0&&!framePending){
+        if(wide&&showData&&(!oil.isEmpty()||!odo.isEmpty()))metrics(c);
+        else if(!outside.isEmpty()&&(!wide||showData)){
+            float y=getHeight()*.902f;
+            art.type(c,"车外",center-42,y,20,art.sub,true,48);
+            art.type(c,outside,center+32,y,26,art.ink,true,92);
+        }
+        if(active&&cue.animating(v,brake)&&!framePending&&getWindowVisibility()==VISIBLE&&isShown()){
             framePending=true;postDelayed(step,40);
         }
+    }
+    private void trail(Canvas c,Shader line,Shader marker,float width,float strength){
+        edge(c,line,width*2.15f,(int)(50*strength));
+        edge(c,line,width,(int)(255*strength));
+        if(speed<=0)return;
+        float pos=cue.phase;
+        float fade=Math.min(1,Math.min(pos,1-pos)*7);
+        transform.setTranslate(0,top+(.10f+.84f*pos)*(getHeight()-top));
+        marker.setLocalMatrix(transform);
+        edge(c,marker,width*1.35f,(int)(255*Math.min(1,strength*1.95f)*fade));
     }
     private void braking(Canvas c,float k){
         float w=car.width();
@@ -219,12 +244,17 @@ final class DriveView extends View {
             return;
         }
         t.setTextAlign(Paint.Align.CENTER);
-        float dx=t.measureText(digits)*.5f;
-        t.setTextSize(unit);
-        float x=Math.min(center,getWidth()-dx-t.measureText("km/h")-26);
-        t.setTextSize(s);c.drawText(digits,x,y,t);
+        if(measuredSpeed!=speed||wide!=measuredWide){
+            digitHalf=t.measureText(digits)*.5f;
+            if(unitWidth==0||wide!=measuredWide){
+                t.setTextSize(unit);unitWidth=t.measureText("km/h");t.setTextSize(s);
+            }
+            measuredSpeed=speed;measuredWide=wide;
+        }
+        float x=Math.min(center,getWidth()-digitHalf-unitWidth-26);
+        c.drawText(digits,x,y,t);
         t.setTextSize(unit);t.setTextAlign(Paint.Align.LEFT);t.setColor(art.sub);
-        c.drawText("km/h",x+dx+12,y-3,t);
+        c.drawText("km/h",x+digitHalf+12,y-3,t);
     }
     private void metrics(Canvas c){
         if(oil.isEmpty()&&odo.isEmpty())return;

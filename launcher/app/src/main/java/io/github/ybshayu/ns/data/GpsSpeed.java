@@ -27,17 +27,24 @@ final class GpsSpeed implements LocationListener {
         try{manager.removeUpdates(this);}catch(RuntimeException ignored){}
         manager=null;
         lastFix=-1;
+        hub.motion.disconnect(SpeedTrend.GPS);
     }
     boolean fixed(long now){return lastFix>=0&&now>=lastFix&&now-lastFix<10000;}
     public void onLocationChanged(Location location){
         if(manager==null||location==null)return;
         long now=SystemClock.elapsedRealtime();
-        long fix=android.os.Build.VERSION.SDK_INT>=17?location.getElapsedRealtimeNanos()/1000000L:now;
-        if(fix>now||fix<lastFix||now-fix>SpeedTrend.TIMEOUT)return;
+        long elapsed=android.os.Build.VERSION.SDK_INT>=17?location.getElapsedRealtimeNanos():0L;
+        long fix=SpeedTrend.gpsTime(now,elapsed,System.currentTimeMillis(),location.getTime());
+        if(fix<0||fix<lastFix)return;
         lastFix=fix;
         if(location.hasSpeed()&&hub.motion.sample(SpeedTrend.GPS,location.getSpeed()*3.6f,fix))hub.notifyCar();
     }
-    public void onProviderDisabled(String provider){lastFix=-1;}
+    public void onProviderDisabled(String provider){
+        if(manager==null)return;
+        lastFix=-1;
+        if(hub.motion.disconnect(SpeedTrend.GPS))hub.notifyCar();
+        hub.notifyConn();
+    }
     public void onProviderEnabled(String provider){}
     public void onStatusChanged(String provider,int status,Bundle extras){}
 }

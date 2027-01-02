@@ -27,7 +27,8 @@ import java.util.concurrent.ThreadFactory;
 /** PackageManager work runs on one loader. Only the main thread publishes lists or touches views. */
 public final class AppRepo {
     public static final class Entry {
-        public final String label, pkg;
+        public final String label, pkg, searchName;
+        private long retryIconAt;
         public final boolean system;
         private final ResolveInfo info;
         private final int order;
@@ -44,6 +45,8 @@ public final class AppRepo {
                 } catch (RuntimeException removed) { /* Package changed during scan. */ }
             }
             label = name.length() == 0 ? "未命名应用" : name;
+            String trimmed = label.trim();
+            searchName = trimmed.isEmpty() || trimmed.equals(pkg) ? "未命名应用" : trimmed.toLowerCase(java.util.Locale.ROOT);
             system = info.activityInfo.applicationInfo != null
                     && (info.activityInfo.applicationInfo.flags
                         & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
@@ -212,7 +215,8 @@ public final class AppRepo {
             icon.setFilterBitmap(true);
             return icon;
         }
-        if (generation != published || !requested.add(e.pkg)) return null;
+        if (generation != published || (e.retryIconAt > 0 && android.os.SystemClock.uptimeMillis() < e.retryIconAt)
+                || !requested.add(e.pkg)) return null;
         final int token = generation;
         loader.execute(new Runnable() {
             public void run() {
@@ -223,6 +227,8 @@ public final class AppRepo {
                     public void run() {
                         if (token != generation || loader == null) return;
                         requested.remove(e.pkg);
+                        // A broken package must not retry decoding on every other icon delivery.
+                        e.retryIconAt = result == null ? android.os.SystemClock.uptimeMillis() + 5000 : 0;
                         if (result == null) return;
                         icons.put(e.pkg, result);
                         // On small heaps a burst can fill the LRU before the 80 ms batch

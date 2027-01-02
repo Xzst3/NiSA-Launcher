@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.util.Log;
 
 import io.github.ybshayu.ns.diag.FlightLog;
+import io.github.ybshayu.ns.data.RkPlatform;
 
 /**
  * Receives BOOT_COMPLETED and starts the launcher.
@@ -26,6 +27,9 @@ public class BootReceiver extends BroadcastReceiver {
         Log.i(TAG, "Received: " + action);
 
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)) {
+            // This firmware owns the boot UI. Only being selected as HOME should
+            // bring us up, including when Bluetooth or another app opens first.
+            if (RkPlatform.factoryBoot()) return;
             // v3.3.2: in the flight log too - the car has no adb, and without
             // this there was no way to tell whether the launcher was restarted.
             try {

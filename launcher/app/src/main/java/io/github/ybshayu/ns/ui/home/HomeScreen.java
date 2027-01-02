@@ -18,7 +18,7 @@ public final class HomeScreen extends FrameLayout {
         void onToggleDayNight();
         void onHomeLockChanged(boolean locked);
         void onBlankScreen();
-        boolean onToggle(int which, boolean on);
+        boolean onToggle(int which, boolean on, Runnable rejected);
         void onOpenHome();
         void onSwitchHomeLayout();
         void onOpenApps();
@@ -72,7 +72,7 @@ public final class HomeScreen extends FrameLayout {
     private boolean bar=true,running;
     private int page=-1,revision;
     private Bitmap custom;
-    private View wallpaper;
+    private String wallpaperName="", coverName="";
     Listener actions;
 
     public HomeScreen(Context c,AppRepo repo,Prefs prefs,StatusBar inner){
@@ -133,13 +133,23 @@ public final class HomeScreen extends FrameLayout {
             public void onControls(){controls();}
         });
     }
-    public void wallpaper(Bitmap picture,View underlay){
-        if(custom==picture&&wallpaper==underlay)return;
-        custom=picture;wallpaper=underlay;revision++;
-        if(page>=0&&page!=2)glass.set(page,art.light,"",custom,wallpaper,revision);
+    public void loadingWallpaper(String file){glass.loadingWallpaper(file);}
+    public void wallpaper(Bitmap picture,View underlay,String decodedName){
+        photo.underlay(underlay);
+        if(custom==picture&&wallpaperName.equals(decodedName))return;
+        custom=picture;wallpaperName=decodedName;revision++;
+        if(page>=0)syncGlass();
+    }
+    private void syncGlass(){
+        // When both layouts use the same file the cover can use the exact same pixels.
+        boolean shared=page!=2||wallpaperName.equals(coverName);
+        glass.set(page,art.light,coverName,shared?custom:null,shared?revision:0);
     }
     public void refreshApps(){strip.onAppsChanged();}
     public void openMusic(){strip.openMusic();}
+    public boolean idlePowerampTarget(){
+        return !hub.powerampSelected()&&!hub.carTrack()&&MusicTarget.POWERAMP.equals(strip.musicTarget());
+    }
     void choosePlayer(){if(!hasMenu())strip.choosePlayer();}
     public boolean hasMenu(){return sheet.open()||menu.getVisibility()==VISIBLE;}
     public boolean dismissMenu(){return sheet.close()||menu.close();}
@@ -273,6 +283,8 @@ public final class HomeScreen extends FrameLayout {
     private int coverTarget(float x,float y){
         if(!listening)return ListeningLayout.NONE;
         int key=player.box.target(x,y);
+        if(key==ListeningLayout.SEEK&&hub.carTrack()
+                ||key==ListeningLayout.PLAY&&hub.radioSelected())return ListeningLayout.NONE;
         if(key==ListeningLayout.WAVE&&!spectrum.hasWave())return ListeningLayout.NONE;
         return key;
     }
@@ -386,7 +398,7 @@ public final class HomeScreen extends FrameLayout {
         running=on;drive.running(on&&page!=2&&getVisibility()==VISIBLE);
         player.running(on&&listening);
         boolean motion=on&&page==2&&!listening&&store.getBoolean("motion",true);
-        photo.running(motion);
+        photo.running(motion,on&&page==2&&!listening);
         updateSpectrum();
         touchCover();
     }
@@ -431,7 +443,8 @@ public final class HomeScreen extends FrameLayout {
         photo.setVisibility(listening?INVISIBLE:VISIBLE);
         indicators.setVisibility(cover?GONE:VISIBLE);
         glass.strength(frost());
-        glass.set(page,day,source,cover?null:custom,cover?null:wallpaper,cover?0:revision);
+        coverName=source;
+        syncGlass();
         snapDock(bar);
         drive.setVisibility(cover?GONE:VISIBLE);
         drive.configure(page==1,store.getBoolean("metrics",true));running(running);
@@ -562,7 +575,7 @@ public final class HomeScreen extends FrameLayout {
                 boolean weather=i==1;
                 forecast.selectWeather(weather);
                 if(!weather)return;
-                if(!hub.weather.online){
+                if(hub.weather.networkKnown&&!hub.weather.online){
                     android.widget.Toast.makeText(getContext(),"当前离线，天气可用时会在日历上提示",0).show();
                 }else if(!hub.weather.usable()){
                     android.widget.Toast.makeText(getContext(),"正在获取天气…",0).show();

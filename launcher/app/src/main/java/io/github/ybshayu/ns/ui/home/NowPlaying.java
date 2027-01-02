@@ -123,7 +123,7 @@ final class NowPlaying extends View {
             art.type(c,title,x,album.centerY()-(single?0:page==2?12:19),page==2?21:28,art.ink,false,available);
             art.type(c,artist,x,album.centerY()+(page==2?14:21),page==2?16:20,art.sub,false,available);
         }
-        if(!track.isEmpty()){
+        if(!track.isEmpty()&&!hub.carTrack()){
             p.setColor(art.ink);p.setAlpha(46);c.drawRoundRect(track,5,5,p);
             long durationMs=m.durationMs;
             long positionMs=drag>=0?(long)(drag*durationMs):m.progressMs();
@@ -140,6 +140,7 @@ final class NowPlaying extends View {
             modes.draw(c,state,true,row.center+2*row.step,row.y,scale,art.ink,pressedKey==2);
         }
         for(int i=-1;i<=1;i++){
+            if(i==0&&hub.radioSelected())continue;
             c.save();c.translate(row.center+i*row.step,row.y);
             if(pressedKey==i){p.setColor(art.ink);p.setAlpha(42);c.drawCircle(0,0,page==2?23:32,p);p.setColor(art.ink);}
             float s=(page==2?.83f:1.08f)*(i==0?1.28f:1f);c.scale(i<0?-s:s,s);
@@ -157,7 +158,8 @@ final class NowPlaying extends View {
     private float ratio(float x){return Math.min(1,Math.max(0,(x-track.left)/track.width()));}
     // The seek bar reserves a touch band even when the current source cannot seek.
     private int controlAt(float x,float y){
-        return row.hit(x,y,getHeight(),track.isEmpty()?0:track.centerY());
+        int key=row.hit(x,y,getHeight(),track.isEmpty()?0:track.centerY());
+        return key==0&&hub.radioSelected()?CardControls.NONE:key;
     }
     public boolean onTouchEvent(MotionEvent e){
         cancelStaleDrag();
@@ -166,7 +168,7 @@ final class NowPlaying extends View {
             case MotionEvent.ACTION_DOWN:
                 removeCallbacks(hold);tracking=true;choosing=false;drag=-1;
                 moved=false;downX=x;downY=y;
-                readOnlyTrack=!track.isEmpty()&&!hub.canSeek()
+                readOnlyTrack=!track.isEmpty()&&!hub.carTrack()&&!hub.canSeek()
                         &&Math.abs(y-track.centerY())<=25&&x>=track.left&&x<=track.right;
                 pressedKey=controlAt(x,y);
                 modeTouch=Math.abs(pressedKey)==2;
@@ -175,7 +177,7 @@ final class NowPlaying extends View {
                     dragSource=hub.now;dragRevision=dragSource.trackRevision;
                     drag=ratio(x);invalidate();
                 }
-                if(pressedKey==CardControls.NONE&&drag<0&&(track.isEmpty()||y<track.centerY()-25))
+                if(pressedKey==CardControls.NONE&&drag<0&&(hub.carTrack()||track.isEmpty()||y<track.centerY()-25))
                     postDelayed(hold,ViewConfiguration.getLongPressTimeout());
                 return true;
             case MotionEvent.ACTION_MOVE:

@@ -10,12 +10,30 @@ public final class SpeedTrend {
     static final long TIMEOUT=2600L;
     private int source;
     private long last = -1;
-    private double filtered, rate;
+    private double filtered, rate, low, high;
+    private long creepSince=-1;
+    private int creepSamples, pendingDigit=-1;
     private int trend;
     private float speed = -1f;
 
-    synchronized void disconnected() {
-        if(source==VEHICLE){source=0;last=-1;speed=-1;trend=0;rate=filtered=0;}
+    synchronized void disconnected() { disconnect(VEHICLE); }
+
+    synchronized boolean disconnect(int input) {
+        if(source!=input)return false;
+        source=0;last=-1;speed=-1;trend=0;rate=filtered=0;
+        return true;
+    }
+
+    // Some 4.x GPS providers omit elapsedRealtimeNanos. Convert a *recent*
+    // GPS wall timestamp to elapsed time rather than accepting a stale fix as new.
+    static long gpsTime(long now,long elapsedNs,long wall,long gpsWall) {
+        if(elapsedNs>0){
+            long at=elapsedNs/1000000L;
+            return at<=now && now-at<=TIMEOUT ? at : -1;
+        }
+        if(gpsWall<=0||wall<gpsWall)return -1;
+        long age=wall-gpsWall;
+        return age<=TIMEOUT && age<=now ? now-age : -1;
     }
 
     public synchronized boolean sample(int input, float kmh, long now) {
@@ -23,21 +41,40 @@ public final class SpeedTrend {
                 || now < 0 || now < last) return false;
         boolean fresh = last >= 0 && now - last <= TIMEOUT;
         if(fresh&&(input>source||(input==source&&now==last)))return false;
-        // GPS drifts at rest. Never differentiate readings across sources or gaps.
-        speed = kmh <= (input == GPS ? 3f : 1f) ? 0f : kmh;
-        if (!fresh || input != source || speed == 0f) {
-            filtered = speed;
+        boolean continuous=fresh&&input==source;
+        // A brief 0 -> 5 -> 4 -> 0 drift at a traffic light must not create two
+        // pulses. Once moving, use a lower stop threshold to keep a slow crawl.
+        if(!continuous){creepSince=-1;pendingDigit=-1;}
+        if(input==GPS&&(!continuous||speed==0f)&&kmh>3f&&kmh<6f){
+            if(creepSince<0){creepSince=now;creepSamples=0;}
+            if(++creepSamples<3||now-creepSince<1400)kmh=0;
+        }else{
+            creepSince=-1;
+            if(kmh<=(input==GPS?(continuous&&speed>0?2f:3f):1f))kmh=0;
+        }
+        if (!continuous || kmh == 0f) {
+            filtered = low = high = speed = kmh;
+            pendingDigit=-1;
             rate = 0;
             trend = 0;
         } else {
             double dt = (now - last) * .001;
-            double alpha = 1 - Math.exp(-dt / .34);
-            double change = (speed - filtered) * alpha;
+            double alpha = 1 - Math.exp(-dt / .40);
+            double change = (kmh - filtered) * alpha;
             filtered += change;
             rate += (change / dt - rate) * alpha; // km/h per second
-            if (rate > 2.95) trend = 1;
-            else if (rate < -2.95) trend = -1;
-            else if (trend * rate < 1.0) trend = 0;
+            // Keep the number responsive. Confirm a one-digit wobble before
+            // changing it. Derive motion from the continuous signal, never the digits.
+            int next=Math.round(kmh);
+            if(input==VEHICLE||speed==0||Math.abs(next-Math.round(speed))!=1||next==pendingDigit){
+                speed=kmh;
+                pendingDigit=-1;
+            }else pendingDigit=next;
+            low=Math.min(low,filtered);
+            high=Math.max(high,filtered);
+            if(rate>1.12&&(trend==1||filtered-low>2.05)){trend=1;low=high=filtered;}
+            else if(rate< -1.12&&(trend==-1||high-filtered>2.05)){trend=-1;low=high=filtered;}
+            else if(trend*rate<.42)trend=0;
         }
         source = input;
         last = now;
@@ -57,7 +94,7 @@ public final class SpeedTrend {
     /** Signed target in [-1,1]. Ease the rendered trail towards this value. */
     public synchronized float intensity(long now) {
         if (speedKmh(now) <= 0 || trend == 0) return 0f;
-        double x = Math.min(1, Math.abs(rate) / 9);
-        return (float) (trend * x * x * (3 - 2 * x));
+        double x = Math.min(1, Math.abs(rate) / 7);
+        return (float) (trend * (.48 + .52*x*x*(3-2*x)));
     }
 }

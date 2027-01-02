@@ -37,6 +37,19 @@ final class TrackProgress {
         seek(-1,0);
     }
 
+    // Event times use the wall clock. After an offline head unit corrects its
+    // clock backwards, a previously valid future timestamp must not lock the
+    // queue for hours. Keep elapsed playback and seek anchors unchanged.
+    boolean acceptsTime(long stamp,long wall) {
+        if (stamp<=0) return true;
+        long latest=wall+5000;
+        if (stamp>latest) return false;
+        if (trackStamp>latest) trackStamp=0;
+        if (statusStamp>latest) statusStamp=0;
+        if (positionStamp>latest) positionStamp=0;
+        return true;
+    }
+
     boolean stale(long stamp) {
         return stamp > 0 && stamp < trackStamp;
     }
@@ -104,9 +117,9 @@ final class TrackProgress {
         return version==709||version/1000==709;
     }
 
-    // A newly loaded service re-sends the same position rounded to whole
-    // seconds. Preserve the fractional part of an already confirmed pause.
-    static long pausedPosition(long current,long reported){
+    // STATUS and TPOS_SYNC round down to whole seconds. Preserve the fraction
+    // when they agree with the last confirmed pause or elapsed playing time.
+    static long syncedPosition(long current,long reported){
         return reported>=0&&current/1000==reported/1000?current:reported;
     }
 

@@ -5,6 +5,14 @@ public final class RhythmHoldTest {
     public static void main(String[] args){
         RhythmHold h=new RhythmHold();
         check(h.elapsed(50)==RhythmHold.TOTAL_MS,"never show a fake signal");
+        int t=0,count=0;
+        while(t<RhythmHold.TOTAL_MS){
+            int delay=RhythmHold.nextDelay(t);
+            check(delay>0,"no spin");
+            if(t>=RhythmHold.SETTLE_MS&&t<RhythmHold.HOLD_MS)check(t+delay==RhythmHold.HOLD_MS,"skip static frames");
+            t+=delay;count++;
+        }
+        check(t==5250&&count==16&&RhythmHold.nextDelay(t)==0,"bounded tail and exact fade deadline");
         h.live();check(h.elapsed(100)==0,"pause starts once");
         check(RhythmHold.scale(h.elapsed(300))==0,"settled line");
         check(RhythmHold.alpha(h.elapsed(5100))==1,"hold a full five seconds");
