@@ -98,7 +98,7 @@
 
 [车速逻辑](https://github.com/Xzst3/NiSA-Launcher/blob/v2.0.2/launcher/app/src/main/java/io/github/ybshayu/ns/data/SpeedTrend.java) 优先使用系统 GPS，然后尝试高德的实时速度。道路限速不参与测速。停车时会过滤短暂的低速漂移，持续慢行需连续采样确认。连续 2.6 秒没有新样本时显示 `--`。
 
-两侧光点在低速前进时也会移动，加速时蓝光增强，减速时红光和尾灯逐渐亮起。指定 RKPX3 车机可在「设置 → 系统自检 → 刹车信号」查看原始值及变化次数。确认该值跟随脚刹变化后，可选「踩下为 0」或「踩下为 1」。信号含义不确定时请保留「按车速」。光效仅供展示。
+日常桌面和全景座舱的两侧光点在低速前进时也会移动，加速时蓝光增强。指定 RKPX3 车机收到有效刹车信号后，道路红光和车模刹车灯自动亮起，松开后逐渐淡出。连续点刹时亮度平滑过渡。信号不可用时，桌面根据车速变化显示动效。光效仅供展示。
 
 如果高德车机版发出 `AUTONAVI_STANDARD_BROADCAST_SEND` 的 `10001` 引导消息，[桌面接收端](https://github.com/Xzst3/NiSA-Launcher/blob/v2.0.2/launcher/app/src/main/java/io/github/ybshayu/ns/recv/ANaviReceiver.java)会分开读取实时速度和道路限速。当前路名、下一条路、转向、剩余里程和时间依赖实际广播字段。车速有可用数据时显示在日常和全景页面。当前桌面没有绘制导航路线，也不读取高德应用内的完整路线坐标。
 
